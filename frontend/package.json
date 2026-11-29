@@ -22,12 +22,13 @@
   "devDependencies": {
     "@vitejs/plugin-legacy": "^6.1.1",
     "@vitejs/plugin-vue": "^5.1.0",
-    "eslint": "^9.39.5",
-    "eslint-plugin-vue": "^9.33.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-vue": "^10.12.1",
     "globals": "^15.15.0",
     "happy-dom": "^17.6.3",
     "terser": "^5.51.2",
     "vite": "^6.0.0",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "vue-eslint-parser": "^10.4.2"
   }
 }
