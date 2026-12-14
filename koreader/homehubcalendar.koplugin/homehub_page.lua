@@ -124,6 +124,20 @@ function DayPage:onSelectDay(_, gesture)
     return true
 end
 
+local function appendAgenda(agenda, day, width, clock_width, compact)
+    if day.unavailable then
+        agenda[#agenda + 1] = text("Расписание не загружено. Нажмите «Обновить».", width, 18)
+    elseif #day.events == 0 then
+        agenda[#agenda + 1] = text("На этот день событий нет.", width, 18)
+    end
+    for _, event in ipairs(day.events) do
+        agenda[#agenda + 1] = space(7)
+        agenda[#agenda + 1] = eventRow(event, width, clock_width, compact)
+        agenda[#agenda + 1] = space(8)
+        agenda[#agenda + 1] = rule(width, 1)
+    end
+end
+
 function DayPage:init()
     local screen_width, screen_height = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new { w = screen_width, h = screen_height }
@@ -133,47 +147,51 @@ function DayPage:init()
     local day = self.cache.days[self.day_index]
     local number, month, weekday = Data.dayHeading(day.date)
     local month_name = month:gsub(" %d%d%d%d$", "")
-    local relative = Data.relativeDay(self.cache, self.day_index, self.today)
     local daily_title = weekday .. ", " .. number .. " " .. month_name
     local header = VerticalGroup:new {
         align = "left", allow_mirroring = false,
-        headline(self.landscape and Data.weekHeading(self.cache.days[1].date) or daily_title, width, 32),
+        headline(self.title or daily_title, width, 32),
         space(6),
         rule(width, 2),
     }
-    local footer = ButtonTable:new { width = width, buttons = self.buttons, show_parent = self, font_size = 17 }
+    if #self.controls > 0 then
+        header[#header + 1] = ButtonTable:new { width = width, buttons = self.controls, show_parent = self }
+    end
+    local footer = ButtonTable:new { width = width, buttons = self.buttons, show_parent = self }
     local viewport = math.max(1, screen_height - 2 * margin - header:getSize().h - footer:getSize().h - scale(10))
-    local left = self.landscape and math.min(scale(100), math.floor(width / 4)) or 0
-    local gap = self.landscape and scale(12) or 0
+    local left = self.split and math.min(scale(100), math.floor(width / 4)) or 0
+    local gap = self.split and scale(12) or 0
     local agenda_width = width - left - gap * 2
     local content_width = agenda_width - ScrollableContainer:getScrollbarWidth()
     local agenda = VerticalGroup:new { align = "left", allow_mirroring = false }
+    if #self.date_rows > 0 then
+        for _, row in ipairs(self.date_rows) do
+            for _, entry in ipairs(row) do
+                if entry.font_bold then entry.background = Blitbuffer.COLOR_GRAY_E end
+            end
+        end
+        agenda[#agenda + 1] = ButtonTable:new { width = content_width, buttons = self.date_rows, show_parent = self }
+    end
     agenda[#agenda + 1] = space(7)
-    if self.landscape then
+    if self.title then
         agenda[#agenda + 1] = headline(daily_title, content_width, 24)
-    elseif relative then
-        agenda[#agenda + 1] = text(relative, content_width, 18, true)
     end
     local generated = self.cache.generated
-    if generated then
+    if generated and not day.unavailable then
         agenda[#agenda + 1] = text("Сводка от " .. Data.dateLabel(generated) .. " в " .. generated:sub(12, 16), content_width, 14)
     end
     if self.status then
         agenda[#agenda + 1] = text(self.status, content_width, 16)
     end
     agenda[#agenda + 1] = space(7)
-    if day.unavailable then
-        agenda[#agenda + 1] = text("Расписание не загружено. Нажмите «Обновить».", content_width, 21)
-    elseif #day.events == 0 then
-        agenda[#agenda + 1] = text("На этот день событий нет.", content_width, 21)
-    end
     local clock_width = math.floor(content_width * 0.23)
     if self.landscape then clock_width = math.min(clock_width, scale(100)) end
-    for _, event in ipairs(day.events) do
-        agenda[#agenda + 1] = space(7)
-        agenda[#agenda + 1] = eventRow(event, content_width, clock_width, self.landscape)
-        agenda[#agenda + 1] = space(8)
-        agenda[#agenda + 1] = rule(content_width, 1)
+    appendAgenda(agenda, day, content_width, clock_width, self.landscape)
+    if self.tomorrow then
+        agenda[#agenda + 1] = space(14)
+        agenda[#agenda + 1] = headline("Завтра", content_width, 24)
+        agenda[#agenda + 1] = space(6)
+        appendAgenda(agenda, self.tomorrow, content_width, clock_width, self.landscape)
     end
     local scroll = AgendaScroll:new {
         dimen = Geom:new { w = agenda_width, h = viewport },
@@ -181,7 +199,7 @@ function DayPage:init()
     }
     self.cropping_widget = scroll
     local body = scroll
-    if self.landscape then
+    if self.split then
         local column = self:weekColumn(left, viewport)
         self.week_top = margin + header:getSize().h
         self.ges_events.SelectDay = {

@@ -55,6 +55,32 @@ function Data.weekStart(date)
     return Data.offset(date, -((weekday + 5) % 7))
 end
 
+function Data.shiftMonth(date, delta)
+    local parts = dateParts(date)
+    local day = parts.day
+    parts.month = parts.month + delta + 1
+    parts.day = 0
+    local last = os.date("*t", os.time(parts))
+    return string.format("%04d-%02d-%02d", last.year, last.month, math.min(day, last.day))
+end
+
+function Data.monthRows(date)
+    local first = date:sub(1, 8) .. "01"
+    local start = Data.weekStart(first)
+    local last = Data.offset(Data.shiftMonth(first, 1), -1)
+    local rows = {}
+    local cursor = start
+    repeat
+        local row = {}
+        for i = 1, 7 do
+            row[i] = cursor:sub(1, 7) == first:sub(1, 7) and cursor or false
+            cursor = Data.offset(cursor, 1)
+        end
+        rows[#rows + 1] = row
+    until cursor > last
+    return rows
+end
+
 function Data.normalize(payload)
     if type(payload) ~= "table" or type(payload.days) ~= "table" then
         return nil
@@ -107,6 +133,25 @@ function Data.dayHeading(date)
     end
     local instant = os.time { year = year, month = month, day = day, hour = 12 }
     return tostring(day), MONTHS[month] .. " " .. year, WEEKDAYS[os.date("*t", instant).wday]
+end
+
+local MONTH_TITLES = { "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь" }
+
+function Data.monthHeading(date)
+    local parts = dateParts(date)
+    return MONTH_TITLES[parts.month] .. " " .. parts.year
+end
+
+function Data.dayFromCaches(weeks, latest, date)
+    for _, cache in ipairs({ weeks[Data.weekStart(date)] or false, latest or false }) do
+        if type(cache) == "table" and type(cache.days) == "table" then
+            for _, day in ipairs(cache.days) do
+                if type(day) == "table" and day.date == date and type(day.events) == "table" then return day end
+            end
+        end
+    end
+    return { date = date, events = {}, unavailable = true }
 end
 
 local SHORT = { "ВС", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ" }

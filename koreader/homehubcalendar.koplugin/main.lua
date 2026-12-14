@@ -145,11 +145,12 @@ function HomeHub:leaveCalendar()
     if rotation then self:setRotation(rotation) end
 end
 
-function HomeHub:toggleRotation(date)
+function HomeHub:toggleRotation(date, status)
     local landscape = Screen:getWidth() > Screen:getHeight()
     self:closeViewer()
+    self.rotated_week = not landscape
     self:setRotation(landscape and Screen.DEVICE_ROTATED_UPRIGHT or Screen.DEVICE_ROTATED_CLOCKWISE)
-    self:showDay(date)
+    self:showDay(date, status)
 end
 
 function HomeHub:today()
@@ -161,59 +162,130 @@ function HomeHub:showDay(date, status)
     self:closeViewer()
     if self.book_rotation == nil then
         self.book_rotation = Screen:getRotationMode()
-        self:setRotation(Screen.DEVICE_ROTATED_CLOCKWISE)
+        self:setRotation(Screen.DEVICE_ROTATED_UPRIGHT)
+        self.calendar_view = self.settings:readSetting("calendar_view")
+        if self.calendar_view ~= "day" and self.calendar_view ~= "week" then
+            self.calendar_view = "month"
+        end
+        self.today_tab = false
+        self.rotated_week = false
+        self.calendar_date = nil
     end
     local token = self.settings:readSetting("widget_token")
     local today = self:today()
-    date = date or today
-    local current_day_unknown = not self.settings:readSetting("schedule") and date == today
+    date = self.today_tab and today or date or today
+    local latest = token and self.settings:readSetting("schedule")
+    local current_day_unknown = not latest and date == today
     local start = Data.weekStart(date)
-    local weeks = self.settings:readSetting("week_schedules") or {}
-    local cached = token and (weeks[start] or self.settings:readSetting("schedule"))
-    cached = Data.normalize(cached)
+    local weeks = token and self.settings:readSetting("week_schedules") or {}
+    local cached = Data.normalize(weeks[start] or latest)
     local cache, index = Data.weekView(cached, date)
     local landscape = Screen:getWidth() > Screen:getHeight()
-    local function turn(delta)
-        local next_date = Data.offset(date, delta * (landscape and 7 or 1))
-        local start_date = Data.weekStart(next_date)
-        if token and not weeks[start_date] and start_date ~= start then
-            self:refresh(next_date)
-        else
-            self:showDay(next_date)
+    local view = self.today_tab and "today" or (landscape and self.rotated_week and "week") or self.calendar_view
+    local split = landscape and view == "week"
+    local function selectDate(chosen)
+        local chosen_start = Data.weekStart(chosen)
+        local missing = Data.dayFromCaches(weeks, latest, chosen).unavailable
+        self:showDay(chosen, chosen_start == start and status or nil)
+        if token and missing and chosen_start ~= start and NetworkMgr:isConnected() then
+            local selected_viewer = self.viewer
+            UIManager:nextTick(function()
+                if self.viewer == selected_viewer then self:refresh(chosen) end
+            end)
         end
         return true
+    end
+    local function turn(delta)
+        if view == "today" then return false end
+        local next_date = view == "month" and Data.shiftMonth(date, delta)
+            or Data.offset(date, delta * (view == "week" and 7 or 1))
+        return selectDate(next_date)
     end
     local function button(label, callback)
         return { text = label, callback = callback }
     end
-    local navigation = {
-        button("‹", function() turn(-1) end),
+    local controls = {}
+    if view ~= "today" then
+        controls[1] = {
+            button("‹", function() turn(-1) end),
+            button("›", function() turn(1) end),
+        }
+        local modes = {}
+        for _, item in ipairs({ { "day", "День" }, { "week", "Неделя" }, { "month", "Месяц" } }) do
+            local mode, label = item[1], item[2]
+            local entry = button(label, function()
+                self.calendar_view = mode
+                self.rotated_week = false
+                self.settings:saveSetting("calendar_view", mode)
+                self.settings:flush()
+                self:showDay(date, status)
+            end)
+            entry.font_bold = view == mode
+            modes[#modes + 1] = entry
+        end
+        controls[#controls + 1] = modes
+    end
+    local calendar_controls = {
+        button(token and "Обновить" or "Подключить", function()
+            if token then self:refresh(date, current_day_unknown) else self:connectCalendar() end
+        end),
+        button("Повернуть", function() self:toggleRotation(date, status) end),
+        button("К книге", function() self:leaveCalendar() end),
+    }
+    local tabs = {
         button("Сегодня", function()
-            if token and not weeks[Data.weekStart(today)] and start ~= Data.weekStart(today) then
-                self:refresh(today)
-            else
-                self:showDay(today)
-            end
+            self.calendar_date = not self.today_tab and date or self.calendar_date
+            self.today_tab = true
+            self:showDay(today)
+        end),
+        button("Календарь", function()
+            local chosen = self.today_tab and self.calendar_date or date
+            self.today_tab = false
+            self:showDay(chosen)
         end),
     }
-    if landscape then
-        navigation[#navigation + 1] = button(token and "Обновить" or "Подключить", function()
-            if token then self:refresh(date, current_day_unknown) else self:connectCalendar() end
-        end)
-        navigation[#navigation + 1] = button("Повернуть", function() self:toggleRotation(date) end)
-        navigation[#navigation + 1] = button("К книге", function() self:leaveCalendar() end)
+    tabs[self.today_tab and 1 or 2].font_bold = true
+    local buttons = { calendar_controls, tabs }
+    local date_rows = {}
+    if view == "month" then
+        date_rows[1] = {}
+        for _, label in ipairs({ "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс" }) do
+            date_rows[1][#date_rows[1] + 1] = { text = label, enabled = false, font_size = 14 }
+        end
+        for _, dates in ipairs(Data.monthRows(date)) do
+            local row = {}
+            for _, day in ipairs(dates) do
+                local chosen = day
+                local known = chosen and Data.dayFromCaches(weeks, latest, chosen)
+                row[#row + 1] = {
+                    text = chosen and tostring(tonumber(chosen:sub(9, 10)))
+                        .. (known and #known.events > 0 and "·" or "") or " ",
+                    font_bold = chosen == date, font_size = 16, enabled = not not chosen,
+                    callback = chosen and function() selectDate(chosen) end or nil,
+                }
+            end
+            date_rows[#date_rows + 1] = row
+        end
+    elseif view == "week" and not split then
+        local weekdays, row = {}, {}
+        for _, day in ipairs(cache.days) do
+            local chosen = day.date
+            weekdays[#weekdays + 1] = {
+                text = Data.shortDay(chosen):match("^%S+"), enabled = false, font_size = 14,
+            }
+            row[#row + 1] = {
+                text = chosen:sub(9, 10),
+                font_bold = chosen == date, font_size = 17,
+                callback = function() selectDate(chosen) end,
+            }
+        end
+        date_rows[1], date_rows[2] = weekdays, row
     end
-    navigation[#navigation + 1] = button("›", function() turn(1) end)
-    local buttons = { navigation }
-    if not landscape then
-        buttons[2] = {
-            button(token and "Обновить" or "Подключить", function()
-                if token then self:refresh(date, current_day_unknown) else self:connectCalendar() end
-            end),
-            button("Повернуть", function() self:toggleRotation(date) end),
-            button("К книге", function() self:leaveCalendar() end),
-        }
-    end
+    local tomorrow = view == "today" and Data.dayFromCaches(weeks, latest, Data.offset(today, 1)) or nil
+    local title = view == "today" and "Сегодня"
+        or view == "month" and Data.monthHeading(date)
+        or view == "week" and Data.weekHeading(start)
+        or nil
     local viewer
     local function on_close()
         if self.viewer == viewer then
@@ -224,16 +296,21 @@ function HomeHub:showDay(date, status)
     local ok, page = pcall(function()
         return require("homehub_page"):new {
             cache = cache, day_index = index, today = today, status = status, buttons = buttons,
-            landscape = landscape, turn_day = turn, close_callback = on_close,
-            select_day = function(chosen) self:showDay(chosen, status) end,
+            landscape = landscape, split = split, turn_day = turn, close_callback = on_close,
+            select_day = selectDate, title = title, controls = controls, date_rows = date_rows,
+            tomorrow = tomorrow,
         }
     end)
     if ok then viewer = page end
     if not viewer then
+        local fallback_buttons = {}
+        for _, rows in ipairs({ controls, date_rows, buttons }) do
+            for _, row in ipairs(rows) do fallback_buttons[#fallback_buttons + 1] = row end
+        end
         viewer = FallbackViewer:new {
-            title = "Домашний календарь",
+            title = title or "Домашний календарь",
             text = Data.render(cache, index, status, today),
-            buttons_table = buttons,
+            buttons_table = fallback_buttons,
             close_callback = on_close,
         }
     end
@@ -272,6 +349,16 @@ function HomeHub:refresh(date, use_server_today)
         local weeks = self.settings:readSetting("week_schedules") or {}
         if response.days[1].date == start and #response.days == 7 then
             weeks[start] = response
+            local next_start = Data.weekStart(Data.offset(date, 1))
+            if self.today_tab and next_start ~= start and not weeks[next_start] then
+                local loaded, next_week = pcall(function()
+                    local result = require("homehub_network").fetch(token, self.path .. "/isrg-roots.pem", next_start)
+                    return result and Data.normalize(json.decode(result))
+                end)
+                if loaded and next_week and #next_week.days == 7 and next_week.days[1].date == next_start then
+                    weeks[next_start] = next_week
+                end
+            end
             local starts = {}
             for day in pairs(weeks) do starts[#starts + 1] = day end
             table.sort(starts, function(a, b)
