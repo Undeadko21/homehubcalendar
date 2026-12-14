@@ -1,0 +1,10 @@
+{
+  "items": [
+    {
+      "name": "Домашний календарь",
+      "priority": 0,
+      "action": "start.sh",
+      "exitmenu": true
+    }
+  ]
+}
