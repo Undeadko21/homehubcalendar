@@ -392,23 +392,24 @@ def test_calendar_visibility_is_local_to_iphone(page, stack):
         iphone = phone.new_page()
         iphone.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + "T08:00:00+05:00"))
 
-        def settings():
-            iphone.locator(".tabbar").get_by_role("button", name="Настройки").click()
-            iphone.get_by_text("Календари", exact=True).click()
-            return iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом")
+        tab = iphone.locator(".tabbar").get_by_role("button", name="Настройки")
+        toggle = iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом")
 
         def yoga():
             return iphone.locator(".agenda").get_by_text("Йога", exact=False)
 
         iphone.goto(url)
         expect(yoga().first).to_be_visible()
-        settings().uncheck()
+        tab.click()
+        iphone.get_by_label("Разделы настроек").get_by_text("Календари", exact=True).click()
+        toggle.uncheck()
         iphone.goto(url)
         expect(iphone.locator(".empty-box")).to_be_visible()
         expect(yoga()).to_have_count(0)
         expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
 
-        expect(settings()).not_to_be_checked()
-        iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом").check()
+        tab.click()
+        expect(toggle).not_to_be_checked()
+        toggle.check()
         iphone.goto(url)
         expect(yoga().first).to_be_visible()
