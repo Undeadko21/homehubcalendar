@@ -25,10 +25,13 @@ def _dt(s: str, tz) -> datetime:
     return d if d.tzinfo else d.replace(tzinfo=tz)
 
 
-def week(events, monday: date, tz, people: list[dict]) -> list[dict]:
+def week(events, monday: date, tz, people: list[dict], excluded: set[str] | None = None) -> list[dict]:
     """events — EventService; monday — понедельник недели. Возвращает [{kind, date, text, uid, people}] по дням."""
     start = datetime.combine(monday, time(0), tz)
     evs = events.events(start - timedelta(weeks=4), start + timedelta(weeks=4))
+    if excluded:
+        from .events import visible_in_calendars
+        evs = [e for e in evs if visible_in_calendars(e, excluded)]
     kids = {p["id"] for p in people if p.get("needs_escort")}
     names = {p["id"]: p["name"] for p in people}
     cur_end = start + timedelta(weeks=1)

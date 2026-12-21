@@ -5,16 +5,18 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException
 from pydantic import BaseModel
+from typing import Annotated
 
 from .. import __version__
-from ..events import UNASSIGNED
+from ..events import UNASSIGNED, visible_in_calendars
 from ..freetime import find_free
 from .. import absences, birthdays as bd, escorts, recent, school, stats, unusual, widget
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from .. import core
 
 router = APIRouter()
+CalendarExclusions = Annotated[list[str] | None, Query()]
 
 
 @router.get("/api/config")
@@ -122,12 +124,13 @@ def list_people():
 
 
 @router.get("/api/person/{person_id}")
-def get_person(person_id: str):
+def get_person(person_id: str, exclude_calendar: CalendarExclusions = None):
     from .. import person as person_mod
     p = next((x for x in core.db.list_people() if x["id"] == person_id), None)
     if not p:
         raise HTTPException(404, "Человек не найден")
-    return person_mod.build(p, core.events, core.db.lists(), {x["id"]: x for x in core.db.list_people()}, core.tz)
+    return person_mod.build(p, core.events, core.db.lists(), {x["id"]: x for x in core.db.list_people()}, core.tz,
+                            excluded=set(exclude_calendar or ()))
 
 
 @router.put("/api/people/{person_id}")
@@ -305,9 +308,12 @@ class BirthdayIn(BaseModel):
 
 
 @router.get("/api/birthdays")
-def get_birthdays(days: int = 60):
+def get_birthdays(days: int = 60, exclude_calendar: CalendarExclusions = None):
     start = core._today_start()
     evs = core.events.events(start, start + timedelta(days=min(max(days, 1), 120) + 1))
+    if exclude_calendar:
+        excluded = set(exclude_calendar)
+        evs = [e for e in evs if visible_in_calendars(e, excluded)]
     return {"upcoming": bd.upcoming(core.db.birthdays(), evs, start.date(), min(max(days, 1), 120)),
             "all": core.db.birthdays()}
 
@@ -345,7 +351,7 @@ def _year_of_events() -> list[dict]:
 
 
 @router.get("/api/search/last")
-def search_last(q: str = "", people: str | None = None):
+def search_last(q: str = "", people: str | None = None, exclude_calendar: CalendarExclusions = None):
     """«Когда последний раз?»: по названию/месту — последнее прошедшее и ближайшее будущее, по каждому человеку
     (до 4 человек; события без людей — общей строкой). Смотрит год назад и полгода вперёд."""
     q = " ".join(q.lower().split())
@@ -355,7 +361,10 @@ def search_last(q: str = "", people: str | None = None):
     now = datetime.now(core.tz)
     today = core._today_start()
     by: dict[str, dict] = {}
+    excluded = set(exclude_calendar or ())
     for e in _year_of_events():
+        if excluded and not visible_in_calendars(e, excluded):
+            continue
         if e.get("duty") or e.get("absent") or e.get("private"):
             continue
         if not (q in e["title"].lower() or q in (e.get("location") or "").lower()):
@@ -379,7 +388,7 @@ def search_last(q: str = "", people: str | None = None):
 
 @router.get("/api/search")
 def search(q: str = "", people: str | None = None, calendar: str | None = None,
-           start: str | None = None, end: str | None = None):
+           start: str | None = None, end: str | None = None, exclude_calendar: CalendarExclusions = None):
     """Поиск по названию, месту и описанию; фильтры — люди (через запятую), календарь и период (даты).
     Без текста работает, если задан хотя бы один фильтр."""
     q = q.strip().lower()
@@ -395,8 +404,9 @@ def search(q: str = "", people: str | None = None, calendar: str | None = None,
     if z <= a or (z - a) > timedelta(days=800):
         raise HTTPException(400, "Некорректный период")
     found = []
+    excluded = set(exclude_calendar or ())
     for e in core.events.events(a, z):
-        if e.get("duty"):
+        if e.get("duty") or (excluded and not visible_in_calendars(e, excluded)):
             continue
         if len(q) >= 2 and not (q in e["title"].lower() or q in (e.get("location") or "").lower()
                                 or q in (e.get("description") or "").lower()):
@@ -411,7 +421,7 @@ def search(q: str = "", people: str | None = None, calendar: str | None = None,
 
 
 @router.get("/api/unusual")
-def get_unusual(start: str | None = None):
+def get_unusual(start: str | None = None, exclude_calendar: CalendarExclusions = None):
     """«Необычная неделя»: чем неделя (с понедельника даты start, по умолчанию текущая) отличается от обычной (unusual.py)."""
     try:
         d = date.fromisoformat(start[:10]) if start else datetime.now(core.tz).date()
@@ -419,4 +429,4 @@ def get_unusual(start: str | None = None):
         raise HTTPException(400, "Дата в формате ГГГГ-ММ-ДД") from e
     monday = d - timedelta(days=d.weekday())
     people = [p for p in core.db.list_people() if not p["hidden"]]
-    return {"week": monday.isoformat(), "items": unusual.week(core.events, monday, core.tz, people)}
+    return {"week": monday.isoformat(), "items": unusual.week(core.events, monday, core.tz, people, excluded=set(exclude_calendar or ()))}

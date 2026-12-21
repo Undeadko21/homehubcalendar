@@ -83,6 +83,8 @@ def test_snapshot_shape_matches_swift_fixture(api):
     assert trip["need"] and trip["names"]
     assert any(e.get("duty") for e in snap["events"]) and any(e.get("color") for e in snap["events"])
     assert any(e["all_day"] for e in snap["events"])
+    assert next(e for e in snap["events"] if e["title"] == "Плавание")["calendars"] == ["ya/home"]
+    assert next(e for e in snap["events"] if e.get("duty"))["calendars"] == ["ya/home"]
 
     fresh = json.loads(json.dumps(snap, ensure_ascii=False, default=str))
     if os.environ.get("UPDATE_FIXTURES"):

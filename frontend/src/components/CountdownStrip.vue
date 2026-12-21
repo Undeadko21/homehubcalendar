@@ -14,12 +14,13 @@
 
 <script setup>
 // Обратный отсчёт до важных событий (звёздочка в карточке события): «12 дней до Отпуска».
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api } from '../lib/api'
-import { state, goToDay } from '../lib/store'
+import { state, goToDay, calendarEventVisible } from '../lib/store'
 
-const items = ref([])
-const load = () => api.countdowns().then((r) => (items.value = r.slice(0, 4))).catch(() => {})
+const all = ref([])
+const items = computed(() => all.value.filter(calendarEventVisible).slice(0, 4))
+const load = () => api.countdowns().then((r) => (all.value = r)).catch(() => {})
 watch(() => state.revision, load, { immediate: true })
 
 function unit(n) {

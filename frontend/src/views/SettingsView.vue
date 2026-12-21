@@ -83,6 +83,7 @@
 
     <!-- Календари -->
     <template v-if="page === 'calendars'">
+    <p v-if="isIPhoneApp && editCals.length" class="group-note">Выбор «Показывать на этом iPhone» сохраняется только на этом устройстве.</p>
     <p v-if="!editCals.length" class="group-note">Календари появятся после первой синхронизации.</p>
     <p v-if="!editCals.length" class="group-note">Календари появятся после первой синхронизации.</p>
     <div v-for="c in editCals" :key="c.key" class="group cal" :class="{ hidden: c.hidden }">
@@ -98,8 +99,13 @@
         <span class="lbl">Только «занят», без деталей</span>
         <input v-model="c.private" type="checkbox" class="switch" @change="patch(c, { private: c.private })" />
       </label>
+      <label v-if="isIPhoneApp && !c.hidden" class="row">
+        <span class="lbl">Показывать на этом iPhone</span>
+        <input type="checkbox" class="switch" :checked="!state.hiddenCalendars.includes(c.key)"
+               :aria-label="'Показывать на этом iPhone: ' + c.name" @change="setCalendarShown(c.key, $event.target.checked)" />
+      </label>
       <label class="row">
-        <span class="lbl">Скрыть календарь</span>
+        <span class="lbl">{{ isIPhoneApp ? 'Скрыть для всех устройств' : 'Скрыть календарь' }}</span>
         <input v-model="c.hidden" type="checkbox" class="switch" @change="patch(c, { hidden: c.hidden })" />
       </label>
     </div>
@@ -468,7 +474,7 @@
 import { copyToClipboard } from '../lib/clipboard'
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../lib/api'
-import { state, reload, syncNow, UI_BUILD, setTextSize, setInitials, setIcons, setHaptics } from '../lib/store'
+import { state, reload, syncNow, UI_BUILD, setTextSize, setInitials, setIcons, setHaptics, isIPhoneApp, setCalendarShown } from '../lib/store'
 import { unseenNews } from '../lib/news'
 import WhatsNew from '../components/WhatsNew.vue'
 

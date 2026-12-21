@@ -3,13 +3,17 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 
+from .events import visible_in_calendars
+
 DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 
 
-def build(person: dict, events, lists: list[dict], people: dict[str, dict], tz, days: int = 14) -> dict:
+def build(person: dict, events, lists: list[dict], people: dict[str, dict], tz, days: int = 14, excluded: set[str] | None = None) -> dict:
     pid = person["id"]
     today = datetime.combine(datetime.now(tz).date(), time(0), tz)
     evs = [e for e in events.events(today, today + timedelta(days=days)) if pid in e["people"]]
+    if excluded:
+        evs = [e for e in evs if visible_in_calendars(e, excluded)]
     now = datetime.now(tz)
 
     def at(e):

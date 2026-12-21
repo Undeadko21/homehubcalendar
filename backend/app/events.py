@@ -45,6 +45,12 @@ def _in_range(e: dict, start: datetime, end: datetime) -> bool:
     return s < end and (en > start or (en == s and s >= start))
 
 
+def visible_in_calendars(event: dict, excluded: set[str]) -> bool:
+    """Событие скрывается, только когда скрыты все его календари."""
+    calendars = event.get("calendars")
+    return not calendars or any(key not in excluded for key in calendars)
+
+
 class EventService:
     def __init__(self, db: Database, tz: ZoneInfo, fuzzy_dedup: bool = True, respect_event_class: bool = False):
         self.db = db

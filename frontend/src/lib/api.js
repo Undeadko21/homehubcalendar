@@ -65,6 +65,12 @@ async function request(method, url, body, signal) {
 
 const q = (params) => new URLSearchParams(params).toString()
 
+function calendarQuery(params, excluded = []) {
+  const query = new URLSearchParams(params)
+  for (const key of excluded) query.append('exclude_calendar', key)
+  return query.toString()
+}
+
 export const api = {
   config: () => request('GET', '/api/config'),
   events: (start, end) => request('GET', `/api/events?${q({ start, end })}`),
@@ -91,7 +97,10 @@ export const api = {
   backupVerify: (name) => request('POST', '/api/backup/verify', { name: name || null }),
   backupDrill: () => request('POST', '/api/backup/drill'),
   backupRestore: (name) => request('POST', '/api/backup/restore', { name }),
-  person: (id) => request('GET', `/api/person/${encodeURIComponent(id)}`),
+  person: (id, excluded) => {
+    const query = calendarQuery({}, excluded)
+    return request('GET', `/api/person/${encodeURIComponent(id)}${query ? '?' + query : ''}`)
+  },
   runChecks: () => request('POST', '/api/checks'),
   perf: () => request('GET', '/api/perf'),
   quick: (text) => request('POST', '/api/quick', { text }),
@@ -103,7 +112,7 @@ export const api = {
   feedbackSend: (body) => request('POST', '/api/feedback', body),
   feedbackList: () => request('GET', '/api/feedback'),
   feedbackDelete: (id) => request('DELETE', `/api/feedback/${id}`),
-  unusual: (start) => request('GET', `/api/unusual?start=${start}`),
+  unusual: (start, excluded) => request('GET', `/api/unusual?${calendarQuery({ start }, excluded)}`),
   pushKey: () => request('GET', '/api/push/key'),
   pushSubscribe: (subscription, people, name) => request('POST', '/api/push/subscribe', { subscription, people, name }),
   pushUnsubscribe: (endpoint) => request('POST', '/api/push/unsubscribe', { endpoint }),
@@ -134,11 +143,11 @@ export const api = {
   templates: () => request('GET', '/api/templates'),
   saveTemplate: (t) => request('PUT', '/api/templates', t),
   deleteTemplate: (id) => request('DELETE', `/api/templates/${id}`),
-  birthdays: (days = 60) => request('GET', `/api/birthdays?days=${days}`),
+  birthdays: (days = 60, excluded) => request('GET', `/api/birthdays?${calendarQuery({ days }, excluded)}`),
   saveBirthday: (b) => request('PUT', '/api/birthdays', b),
   deleteBirthday: (id) => request('DELETE', `/api/birthdays/${id}`),
-  search: (params) => request('GET', `/api/search?${q(params)}`),
-  searchLast: (text, people) => request('GET', `/api/search/last?${q(people ? { q: text, people } : { q: text })}`),
+  search: (params, excluded) => request('GET', `/api/search?${calendarQuery(params, excluded)}`),
+  searchLast: (text, people, excluded) => request('GET', `/api/search/last?${calendarQuery(people ? { q: text, people } : { q: text }, excluded)}`),
   eventFiles: (uid) => request('GET', `/api/event-files?${q({ uid })}`),
   addEventLink: (uid, url, name) => request('POST', '/api/event-files/link', { uid, url, name: name || '' }),
   deleteEventFile: (id) => request('DELETE', `/api/event-files/${id}`),
