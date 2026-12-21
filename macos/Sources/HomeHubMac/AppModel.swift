@@ -33,6 +33,12 @@ final class AppModel: ObservableObject {
     @Published var notify: Bool { didSet { defaults.set(notify, forKey: "notify"); if notify { Notifier.requestAuthorization() }; reschedule() } }
     @Published var lead: Int { didSet { defaults.set(lead, forKey: "lead"); reschedule() } }
 
+    #if os(iOS)
+    @Published var hiddenCalendars: Set<String>? {
+        didSet { defaults.set(hiddenCalendars?.sorted(), forKey: "hiddenCalendars") }
+    }
+    #endif
+
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var source: Source = .none
     @Published private(set) var lastUpdate: Date?
@@ -47,6 +53,9 @@ final class AppModel: ObservableObject {
     init() {
         serverURL = defaults.string(forKey: "serverURL") ?? ""
         code = defaults.string(forKey: "cloudCode") ?? ""
+        #if os(iOS)
+        hiddenCalendars = defaults.stringArray(forKey: "hiddenCalendars").map { Set($0) }
+        #endif
         menuPeople = Set(defaults.stringArray(forKey: "menuPeople") ?? [])
         tripPeople = Set(defaults.stringArray(forKey: "tripPeople") ?? [])
         notify = defaults.object(forKey: "notify") as? Bool ?? true
@@ -109,7 +118,17 @@ final class AppModel: ObservableObject {
     var people: [Person] { snapshot?.people ?? [] }
 
     var upcoming: [AgendaItem] {
-        Agenda.upcoming(snapshot?.events ?? [], people: menuPeople, now: now)
+        let events = snapshot?.events ?? []
+        #if os(iOS)
+        let hidden = hiddenCalendars ?? []
+        let visible = events.filter { event in
+            guard let calendars = event.calendars, !calendars.isEmpty else { return true }
+            return calendars.contains { !hidden.contains($0) }
+        }
+        return Agenda.upcoming(visible, people: menuPeople, now: now)
+        #else
+        return Agenda.upcoming(events, people: menuPeople, now: now)
+        #endif
     }
 
     var menuTitle: String { Agenda.menuTitle(upcoming.first, now: now) }

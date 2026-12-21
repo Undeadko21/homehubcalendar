@@ -21,8 +21,16 @@ import { api } from '../lib/api'
 import { state } from '../lib/store'
 
 const items = ref([])
-const load = () => api.birthdays(30).then((r) => (items.value = r.upcoming.slice(0, 3))).catch(() => {})
-watch(() => state.revision, load, { immediate: true })
+watch([() => state.revision, () => state.hiddenCalendars], async ([, excluded], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
+  try {
+    const { upcoming } = await api.birthdays(30, excluded)
+    if (!stale) items.value = upcoming.slice(0, 3)
+  } catch {
+    if (!stale) items.value = []
+  }
+}, { immediate: true })
 
 const dateText = (b) => new Date(b.date + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 function phrase(n) {

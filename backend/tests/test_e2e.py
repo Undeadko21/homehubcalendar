@@ -374,3 +374,41 @@ def test_offline_shell_and_last_data(page, stack):
     page.click("text=Настройки")                                     # отдельный файл экрана — тоже из кэша
     page.wait_for_selector(".settings", timeout=10000)
     page.context.set_offline(False)
+
+
+def test_calendar_visibility_is_local_to_iphone(page, stack):
+    from playwright.sync_api import expect
+
+    url = stack["url"] + "/?view=agenda"
+    # Оба клиента смотрят один сервер, но хранилища устройства независимы.
+    page.goto(url)
+    expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
+    user_agent = "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 HomeHubApp/1.7.3 (iPhone)"
+    with page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, is_mobile=True,
+        timezone_id="Asia/Yekaterinburg", user_agent=user_agent,
+    ) as phone:
+        phone.add_init_script("localStorage.setItem('homecal.prefs', JSON.stringify({ onboarded: true }))")
+        iphone = phone.new_page()
+        iphone.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + "T08:00:00+05:00"))
+
+        def settings():
+            iphone.locator(".tabbar").get_by_role("button", name="Настройки").click()
+            iphone.get_by_text("Календари", exact=True).click()
+            return iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом")
+
+        def yoga():
+            return iphone.locator(".agenda").get_by_text("Йога", exact=False)
+
+        iphone.goto(url)
+        expect(yoga().first).to_be_visible()
+        settings().uncheck()
+        iphone.goto(url)
+        expect(iphone.locator(".empty-box")).to_be_visible()
+        expect(yoga()).to_have_count(0)
+        expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
+
+        expect(settings()).not_to_be_checked()
+        iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом").check()
+        iphone.goto(url)
+        expect(yoga().first).to_be_visible()

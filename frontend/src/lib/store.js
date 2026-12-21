@@ -28,6 +28,11 @@ function forgetCached() {
   try { localStorage.removeItem(CFG_KEY); localStorage.removeItem(EV_KEY) } catch {}
 }
 
+const IPHONE_CALENDARS_KEY = 'homecal.iphone.hiddenCalendars'
+export const isIPhoneApp = /HomeHubApp\/\S+ \(iPhone\)/.test(globalThis.navigator?.userAgent || '')
+const deviceCalendars = globalThis.window?.HomeHubIPhoneHiddenCalendars
+const savedCalendars = Array.isArray(deviceCalendars) ? deviceCalendars : readJson(IPHONE_CALENDARS_KEY, [])
+
 const prefs = loadPrefs()
 const params = new URLSearchParams(location.search)
 
@@ -40,6 +45,8 @@ export const state = reactive({
   kiosk: params.has('kiosk'),
   cursor: new Date(), // дата, вокруг которой строится текущий вид
   hiddenPeople: prefs.hiddenPeople || [],
+  hiddenCalendars: isIPhoneApp && Array.isArray(savedCalendars)
+    ? savedCalendars.filter((key) => typeof key === 'string') : [],
   status: null,
   revision: 0, // увеличивается после синхронизации — виды перезагружают данные
   selected: null, // открытое в карточке событие
@@ -288,8 +295,32 @@ export function eventColor(e) {
   return p?.color || '#8a94a6'
 }
 
+export function calendarEventVisible(event) {
+  return !state.hiddenCalendars.length || !event.calendars?.length
+    || event.calendars.some((key) => !state.hiddenCalendars.includes(key))
+}
+
+export function setCalendarShown(key, shown) {
+  if (!isIPhoneApp) return
+  const hidden = new Set(state.hiddenCalendars)
+  if (shown) hidden.delete(key)
+  else hidden.add(key)
+  const keys = [...hidden]
+  state.hiddenCalendars = keys
+  writeJson(IPHONE_CALENDARS_KEY, keys)
+  saveIPhoneCalendarSelection(keys)
+}
+
+function saveIPhoneCalendarSelection(keys) {
+  try { window.webkit?.messageHandlers?.homeHubHiddenCalendars?.postMessage(keys) } catch { /* старое приложение */ }
+}
+
+if (isIPhoneApp && !Array.isArray(deviceCalendars) && state.hiddenCalendars.length) {
+  saveIPhoneCalendarSelection(state.hiddenCalendars)
+}
+
 export function isEventVisible(e) {
-  return e.people.some((id) => !state.hiddenPeople.includes(id))
+  return calendarEventVisible(e) && e.people.some((id) => !state.hiddenPeople.includes(id))
 }
 
 setAuthHandler(() => { state.needLogin = true; state.config = null })

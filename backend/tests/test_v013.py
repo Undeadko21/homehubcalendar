@@ -143,6 +143,8 @@ def test_search_filters(api):
     assert s(people="oleg") == [("Йога", "2026-11-20"), ("Врач", "2026-11-21")]
     assert s(q="йога", end="2026-11-10") == [("Йога", "2026-11-03")]
     assert s(calendar="ya/other", q="йога") == []
+    assert s(q="йога", exclude_calendar=["ya/missing", "ya/home"]) == []
+    assert len(s(q="йога")) == 2  # Фильтр запроса не затрагивает остальные клиенты.
     assert c.get("/api/search", params={"q": "й"}).json() == []
     assert c.get("/api/search", params={"q": "йога", "start": "мусор"}).status_code == 400
 

@@ -69,7 +69,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../lib/api'
-import { state, openEvent, eventColor, personById, people, goToDay } from '../lib/store'
+import { state, openEvent, eventColor, personById, people, goToDay, calendarEventVisible } from '../lib/store'
 import { formatTime, eventRange, addDays, startOfWeek, startOfMonth, isoDate } from '../lib/dates'
 
 const PERIODS = [
@@ -89,7 +89,7 @@ const who = ref(saved.who || [])
 const period = ref(saved.period || '')
 const from = ref(saved.from || '')
 const to = ref(saved.to || '')
-const calendar = ref(saved.calendar || '')
+const calendar = ref(state.hiddenCalendars.includes(saved.calendar) ? '' : saved.calendar || '')
 const results = ref([])
 const lastInfo = ref([])
 const dshort = (s) => new Date(s.length > 10 ? s : s + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: new Date(s).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined })
@@ -106,7 +106,7 @@ const input = ref(null)
 let timer, seq = 0
 
 const persons = computed(() => people.value.filter((p) => !p.id.startsWith('_')))
-const calendars = computed(() => (state.config?.calendars || []).filter((c) => !c.hidden))
+const calendars = computed(() => (state.config?.calendars || []).filter((c) => !c.hidden && !state.hiddenCalendars.includes(c.key)))
 const filtered = computed(() => who.value.length > 0 || !!period.value || !!calendar.value)
 const active = computed(() => text.value.trim().length >= 2 || filtered.value)
 
@@ -139,9 +139,14 @@ async function run() {
     const params = { q: text.value.trim(), ...range() }
     if (who.value.length) params.people = who.value.join(',')
     if (calendar.value) params.calendar = calendar.value
-    const [r, l] = await Promise.all([api.search(params),
-      params.q.length >= 3 && period.value !== 'custom' ? api.searchLast(params.q, params.people).catch(() => ({ items: [] })) : { items: [] }])
-    if (my === seq) { results.value = period.value === 'past' ? [...r].reverse() : r; lastInfo.value = l.items }
+    const excluded = state.hiddenCalendars
+    const [r, l] = await Promise.all([api.search(params, excluded),
+      params.q.length >= 3 && period.value !== 'custom' ? api.searchLast(params.q, params.people, excluded).catch(() => ({ items: [] })) : { items: [] }])
+    if (my === seq) {
+      const visible = r.filter(calendarEventVisible)
+      results.value = period.value === 'past' ? visible.reverse() : visible
+      lastInfo.value = l.items
+    }
   } catch (e) {
     if (my === seq) error.value = 'Не удалось выполнить поиск: ' + e.message
   } finally {
@@ -149,7 +154,7 @@ async function run() {
   }
 }
 watch(text, () => { clearTimeout(timer); timer = setTimeout(run, 300) })
-watch([who, period, from, to, calendar, () => state.revision], run)
+watch([who, period, from, to, calendar, () => state.revision, () => state.hiddenCalendars], run)
 onMounted(() => { if (!text.value) input.value?.focus(); run() })
 
 function when(e) {

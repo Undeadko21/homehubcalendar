@@ -55,11 +55,16 @@ import { formatTime } from '../lib/dates'
 const data = ref(null)
 const err = ref('')
 
-watch(() => state.personSheet, async (id) => {
+watch([() => state.personSheet, () => state.hiddenCalendars], async ([id, excluded], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
   data.value = null
   err.value = ''
   if (!id) return
-  try { data.value = await api.person(id) } catch (e) { err.value = e.message }
+  try {
+    const result = await api.person(id, excluded)
+    if (!stale) data.value = result
+  } catch (e) { if (!stale) err.value = e.message }
 }, { immediate: true })
 
 function when(e) {

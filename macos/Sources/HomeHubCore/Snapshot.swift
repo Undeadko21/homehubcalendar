@@ -20,11 +20,12 @@ public struct Event: Codable, Hashable, Identifiable {
     public let allDay: Bool
     public let location: String?
     public let people: [String]
+    public let calendars: [String]?
     public let duty: Duty?
     public let color: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, start, end, allDay = "all_day", location, people, duty, color
+        case id, title, start, end, allDay = "all_day", location, people, calendars, duty, color
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,14 +37,15 @@ public struct Event: Codable, Hashable, Identifiable {
         allDay = try c.decodeIfPresent(Bool.self, forKey: .allDay) ?? false
         location = try c.decodeIfPresent(String.self, forKey: .location)
         people = try c.decodeIfPresent([String].self, forKey: .people) ?? []
+        calendars = try c.decodeIfPresent([String].self, forKey: .calendars)
         duty = try c.decodeIfPresent(Duty.self, forKey: .duty)
         color = try c.decodeIfPresent(String.self, forKey: .color)
     }
 
     public init(id: String, title: String, start: String, end: String, allDay: Bool = false,
-                location: String? = nil, people: [String] = [], duty: Duty? = nil, color: String? = nil) {
+                location: String? = nil, people: [String] = [], duty: Duty? = nil, color: String? = nil, calendars: [String]? = nil) {
         self.id = id; self.title = title; self.start = start; self.end = end
-        self.allDay = allDay; self.location = location; self.people = people; self.duty = duty; self.color = color
+        self.allDay = allDay; self.location = location; self.people = people; self.duty = duty; self.color = color; self.calendars = calendars
     }
 }
 

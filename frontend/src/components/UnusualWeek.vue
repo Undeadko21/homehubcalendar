@@ -27,11 +27,11 @@ let seq = 0
 async function load() {
   const my = ++seq
   try {
-    const r = await api.unusual(isoDate(startOfWeek(props.cursor)))
+    const r = await api.unusual(isoDate(startOfWeek(props.cursor)), state.hiddenCalendars)
     if (my === seq) items.value = r.items || []
   } catch { if (my === seq) items.value = [] }   // вспомогательная полоса — без ошибок на экране
 }
-watch(() => [isoDate(startOfWeek(props.cursor)), state.revision], load, { immediate: true })
+watch(() => [isoDate(startOfWeek(props.cursor)), state.revision, state.hiddenCalendars], load, { immediate: true })
 </script>
 
 <style scoped>

@@ -41,7 +41,7 @@ def upcoming(svc, db, tz, today: date | None = None, horizon: int = HORIZON) -> 
             continue
         d = datetime.fromisoformat(e["start"]).astimezone(tz).date() if not e.get("all_day") else date.fromisoformat(e["start"][:10])
         found[uid] = {"uid": uid, "id": e["id"], "title": e["title"], "start": e["start"], "all_day": bool(e.get("all_day")),
-                      "days": (d - today).days}
+                      "days": (d - today).days, "calendars": e.get("calendars", [])}
     items = sorted(found.values(), key=lambda x: x["start"])
     _cache.update(key=key, at=_time.monotonic(), items=items)
     return items
