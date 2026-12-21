@@ -403,9 +403,10 @@ def test_calendar_visibility_is_local_to_iphone(page, stack):
         tab.click()
         iphone.get_by_label("Разделы настроек").get_by_text("Календари", exact=True).click()
         toggle.uncheck()
-        iphone.goto(url)
-        expect(iphone.locator(".empty-box")).to_be_visible()
-        expect(yoga()).to_have_count(0)
+        with iphone.expect_response(lambda response: "/api/events?" in response.url and response.ok):
+            iphone.goto(url)
+        expect(iphone.locator(".agenda .item")).to_have_count(0)
+        page.reload()
         expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
 
         tab.click()
