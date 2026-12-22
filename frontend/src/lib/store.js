@@ -143,6 +143,18 @@ export function setWeekDays(n) {
 
 export const writableCalendars = () => (state.config?.calendars || []).filter((c) => c.writable && !c.hidden)
 
+// Запрос приложения Mac создаёт только черновик. Сохранение остаётся в EventEditor.
+export function openQuickEvent(year, month, day) {
+  if (state.needLogin) return 'login'
+  if (!state.config) return 'loading'
+  if (state.kiosk || !writableCalendars().length) return 'readonly'
+  if (hasOpenDraft.value || document.querySelector('[aria-modal="true"]')) return 'draft'
+  const date = new Date(year, month - 1, day, 12)
+  if (date.getFullYear() !== year || date.getMonth() + 1 !== month || date.getDate() !== day) return 'blocked'
+  state.editor = { date, focusPhrase: true }
+  return 'opened'
+}
+
 export function newEvent(date, template) {
   state.editor = { date: date || state.cursor, ...(template ? { template } : {}) }
 }

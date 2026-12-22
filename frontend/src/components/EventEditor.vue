@@ -20,7 +20,7 @@
 
         <div v-if="isNew" class="phrase-group">
           <div class="phrase-row">
-            <input v-model="phrase" class="phrase-input" aria-label="Добавить фразой" placeholder="Добавить фразой"
+            <input v-model="phrase" :data-initial-focus="ed.focusPhrase || undefined" class="phrase-input" aria-label="Добавить фразой" placeholder="Добавить фразой"
                    autocomplete="off" enterkeyhint="go" :disabled="busy || parsing" @keydown.enter.prevent="parsePhrase" />
             <MicButton :disabled="busy || parsing" @start="startDictation" @text="dictate" @error="dictationError" />
             <button v-if="phrase.trim()" type="button" class="btn gray" :disabled="busy || parsing" @click="parsePhrase">

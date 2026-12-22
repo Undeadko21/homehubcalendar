@@ -28,13 +28,16 @@ def _compact(e: dict) -> dict:
 def build(events: EventService, db: Database, tz: ZoneInfo, now: datetime | None = None, weather_cfg: dict | None = None) -> dict:
     now = (now or datetime.now(tz)).astimezone(tz)
     start = datetime.combine(now.date(), time(0), tz)
-    evs = events.events(start, start + timedelta(days=HORIZON_DAYS + 1))
+    end = start + timedelta(days=HORIZON_DAYS + 1)
+    evs = events.events(start, end)
     people = {p["id"]: p for p in db.list_people() if not p["hidden"]}
     soon = bd.upcoming(db.birthdays(), evs, start.date(), 14)[:2]
     shown = events.visible(evs)   # поездки отдельными событиями — только если включено; напоминания берут полный список
     wid_events = [e for e in shown if datetime.fromisoformat(e["start"][:10]).date() < start.date() + timedelta(days=3)]
     return {
         "v": VERSION,
+        "range_start": start.isoformat(),
+        "range_end": end.isoformat(),
         "generated": now.isoformat(timespec="seconds"),
         "widget": widget.build(wid_events, people, tz, now, 3, None, soon,
                                [c for c in countdown.upcoming(events, db, tz, now.date()) if 0 <= c["days"] <= 90][:1]),
