@@ -24,7 +24,7 @@ from . import live
 from .perf import SLOW_MS
 from . import core
 from .api import access as access_api
-from .api import apps, cloud_api, files, kindle, lists, planning, system, writing
+from .api import apps, cloud_api, files, kindle, lists, offline_events, planning, system, writing
 from .api import push as push_api
 
 
@@ -291,7 +291,7 @@ def ready():
 # ---------- веб-интерфейс ----------
 
 # Маршруты по темам (app/api/*.py). Страница-заглушка SPA ниже должна идти последней.
-for _r in (system, apps, cloud_api, files, kindle, lists, planning, writing, access_api, push_api):
+for _r in (system, apps, cloud_api, files, kindle, lists, offline_events, planning, writing, access_api, push_api):
     app.include_router(_r.router)
 
 

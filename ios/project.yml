@@ -18,6 +18,7 @@ targets:
       - path: ../macos/Sources/HomeHubCore
       - path: ../macos/Sources/HomeHubMac/AppModel.swift
       - path: ../macos/Sources/HomeHubMac/Notifier.swift
+      - path: ../macos/Sources/HomeHubMac/OfflineEditor.swift
     info:
       path: Info.plist
       properties:

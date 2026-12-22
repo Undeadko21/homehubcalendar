@@ -56,6 +56,11 @@ class AppBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun openOfflineEvents() = activity.runOnUiThread {
+        activity.startActivity(Intent(activity, OfflineEventsActivity::class.java))
+    }
+
+    @JavascriptInterface
     fun openLiveUpdates() = activity.runOnUiThread {
         activity.startActivity(Intent(activity, LiveActivity::class.java))
     }

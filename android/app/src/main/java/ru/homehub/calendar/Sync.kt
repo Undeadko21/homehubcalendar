@@ -77,6 +77,7 @@ object Sync {
                 if (prefs.notifyEnabled) Reminders.apply(context, root.getJSONArray("reminders"))
             }
             Widgets.renderAll(context)
+            OfflineEvents.schedule(context)
             true
         } catch (e: Exception) {
             prefs.lastError = "Не удалось разобрать данные"

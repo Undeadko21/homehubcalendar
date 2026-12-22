@@ -120,6 +120,8 @@
   function daysView(s) {
     var root = h('div')
     root.appendChild(h('h1', { text: 'События' }))
+    if (bridge.openOfflineEvents) root.appendChild(h('button', { class: 'row', text: 'Офлайн-события · создать, изменить, очередь',
+      onclick: function () { bridge.openOfflineEvents() } }))
     var qin = h('input', { placeholder: 'Быстро: Врач завтра в 18:00 Марку', 'aria-label': 'Новое событие', autocomplete: 'off' })
     root.appendChild(h('form', { class: 'add', onsubmit: function (ev) {
       ev.preventDefault()
@@ -160,7 +162,7 @@
         ])
       })))
     })
-    root.appendChild(h('p', { class: 'note', text: 'Это снимок из облака, новые события появятся в календаре через минуту-две после отправки, а менять и удалять их можно только дома. Назначения поездок и списки можно менять — изменения дойдут до дома в течение минуты.' }))
+    root.appendChild(h('p', { class: 'note', text: 'Изменения событий доступны в разделе «Офлайн-события». Назначения поездок и списки можно менять — изменения дойдут до дома в течение минуты.' }))
     return root
   }
 
@@ -174,7 +176,7 @@
     box.appendChild(h('button', { class: 'close', text: 'Готово', onclick: function () { sel = null; render() } }))
     box.appendChild(h('h3', { text: e.title }))
     box.appendChild(h('p', { class: 'sub', text: dayLabel(e.start.slice(0, 10)) + (e.all_day ? ', весь день' : ', ' + hm(e.start) + '–' + hm(e.end)) + (e.location ? ' · ' + e.location : '') }))
-    if (!e.escort) { box.appendChild(h('p', { class: 'sub', text: 'У этого события нет поездок. Менять его можно только дома.' })); return }
+    if (!e.escort) { box.appendChild(h('p', { class: 'sub', text: 'У этого события нет поездок. Для изменений откройте «Офлайн-события».' })); return }
     var x = e.escort
     if (x.mode === 'absent') { box.appendChild(h('p', { class: 'sub', text: 'Не идёт — водитель не нужен. Вернуть можно в календаре, когда будет связь с домом.' })); return }
     var op = function (role, p) { queue({ type: 'escort', uid: e.uid, occurrence: scope === 'once' && e.recurring ? e.start : null, role: role, person: p }) }

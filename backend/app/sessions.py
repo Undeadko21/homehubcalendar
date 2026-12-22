@@ -9,7 +9,7 @@ import hmac
 import re
 import secrets
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .db import Database
 
@@ -37,7 +37,7 @@ def device_label(ua: str) -> str:
         os_ = "iPad"
     elif "android" in low:
         os_ = "Android"
-    elif "macintosh" in low or "mac os" in low or "darwin" in low:
+    elif "macintosh" in low or "mac os" in low or "darwin" in low or "(mac)" in low:
         os_ = "Mac"
     elif "windows" in low:
         os_ = "Windows"
@@ -72,7 +72,7 @@ def platform(ua: str) -> str:
         return "ios"
     if "android" in low:
         return "android"
-    if "macintosh" in low or "mac os" in low:
+    if "macintosh" in low or "mac os" in low or "(mac)" in low:
         return "mac"
     return "other"
 
@@ -127,7 +127,7 @@ class Sessions:
                 rec["last"] = now.isoformat(timespec="seconds")
                 if ip:
                     rec["ip"] = ip[:64]
-                if ua:   # приложение обновилось — версия в списке устройств меняется сама
+                if ua and (app_version(ua) or not rec.get("app")):   # фоновая синхронизация может не передать версию
                     rec["app"], rec["os"], rec["label"] = app_version(ua), platform(ua), device_label(ua)[:60]
                 self._save()
         return k
@@ -144,11 +144,37 @@ class Sessions:
                 self._save()
             return True
 
+    def report_sync(self, key: str, pending: int, conflicts: int, synced_at: str | None, ua: str) -> bool:
+        with self._lock:
+            rec = self._data().get(key)
+            if not rec:
+                return False
+            now = datetime.now(timezone.utc)
+            previous = rec.get("sync") or {}
+            # Время отчёта ставит сервер. Клиент может сообщить об очереди без нового снимка.
+            report = {"pending": pending, "conflicts": conflicts,
+                      "synced_at": synced_at or previous.get("synced_at"),
+                      "reported_at": now.isoformat(timespec="seconds")}
+            version = app_version(ua)
+            identity = {}
+            if version and platform(ua) != "other":
+                identity = {"app": version, "os": platform(ua), "label": device_label(ua)}
+            # Не перезаписываем все сессии из-за одинаковых отчётов в фоне.
+            if (previous and previous.get("pending") == pending and previous.get("conflicts") == conflicts
+                    and previous.get("synced_at") == report["synced_at"]
+                    and all(rec.get(k) == v for k, v in identity.items())
+                    and now - datetime.fromisoformat(previous["reported_at"]) < TOUCH):
+                return True
+            rec.update(sync=report, **identity)
+            self._save()
+            return True
+
     def listing(self, current: str | None) -> list[dict]:
         d = self._data()
         out = [{"id": k[:12], "label": v.get("label", ""), "ip": v.get("ip", ""), "via": v.get("via", ""),
                 "created": v.get("created"), "last": v.get("last"), "current": k == current,
-                "app": v.get("app"), "os": v.get("os"), "dev": v.get("dev")} for k, v in d.items()]
+                "app": v.get("app"), "os": v.get("os"), "dev": v.get("dev"),
+                "sync": v.get("sync")} for k, v in d.items()]
         return sorted(out, key=lambda r: r["last"] or "", reverse=True)
 
     def revoke(self, pub_id: str) -> bool:

@@ -1,5 +1,8 @@
 <template>
   <div>
+    <div v-if="part === 'devices' && canOpenOffline" class="group">
+      <div class="row"><button class="btn" @click="openOffline">Офлайн-события</button></div>
+    </div>
     <div v-if="!st" class="group"><div class="row">
       <span v-if="err" class="lbl err">Не удалось загрузить: {{ err }}</span>
       <span v-else class="muted">Загружаю…</span>
@@ -94,35 +97,42 @@
 
     <!-- Устройства и вход -->
     <template v-if="part === 'devices'">
-      <h3 class="group-title">Вход по QR-коду</h3>
-      <div class="group">
-        <div class="row stack">
-          <div class="qr-line">
-            <button class="btn" :disabled="busy" @click="makeQr">{{ qr ? 'Новый код' : 'Показать код' }}</button>
-            <span v-if="qr" class="muted small">осталось {{ left }} с</span>
-          </div>
-          <img v-if="qr" class="qr" :src="qr" alt="QR-код для входа" width="220" height="220" />
-        </div>
+      <div class="device-tools">
+        <h3 class="group-title">Центр устройств</h3>
+        <button class="btn mini" :disabled="loadingDevices || busy" @click="loadDevices">{{ loadingDevices ? 'Загрузка…' : 'Обновить' }}</button>
       </div>
-      <p class="group-note">Наведите камеру нового устройства: пароль вводить не нужно. Ссылка живёт 10 минут и срабатывает один раз.</p>
-      <p v-if="err" class="group-note err">{{ err }}</p>
-
+      <p v-if="err || deviceError" role="alert" class="group-note err">{{ err || deviceError }}</p>
       <template v-if="devs">
-        <h3 class="group-title">Устройства</h3>
-        <div v-if="devs.pin" class="group">
-          <div v-for="d in devs.devices" :key="d.id" class="row">
-            <span class="lbl">{{ d.model || d.label }}<b v-if="d.current" class="me"> · это устройство</b>
-              <small class="muted block">{{ d.model ? d.label + ' · ' : '' }}{{ d.app ? 'версия ' + d.app : 'веб-версия' }} · был {{ fmt(d.last) }}</small>
-              <small class="muted block">{{ d.via }} · {{ d.ip }}</small>
-              <small v-if="d.cloud && d.cloud.ok" class="muted block">команды вне дома доходят{{ d.cloud.last ? ' · последняя запись ' + fmt(d.cloud.last) : '' }}</small>
-              <small v-for="(n, i) in d.notes" :key="i" class="block" :class="n.level === 'warn' ? 'warn' : 'muted'">{{ n.text }}</small>
-            </span>
-            <button class="btn" :disabled="busy" @click="revoke(d)">Отключить</button>
+        <p v-if="latestText" class="group-note">{{ latestText }}</p>
+        <template v-if="devs.pin">
+          <div class="device-tools">
+            <h3 class="group-title">Входов · {{ devs.devices.length }}</h3>
+            <button v-if="attentionCount" class="btn mini" :aria-pressed="attentionOnly" @click="attentionOnly = !attentionOnly">
+              {{ attentionOnly ? 'Показать все' : 'Требуют внимания · ' + attentionCount }}
+            </button>
           </div>
-          <div v-if="!devs.devices.length" class="row"><span class="muted small">Пока никого нет.</span></div>
-          <div class="row"><button class="btn" :disabled="busy" @click="revokeAll(true)">Отключить все, кроме этого</button></div>
-        </div>
-        <p v-if="devs.pin" class="group-note">{{ latestText }}Отключённому устройству придётся ввести пароль заново. Смена пароля отключает все устройства.{{ dev && dev.legacy ? ' Кнопка выше также отключит устройства, которые входили давно и ещё не заходили после обновления.' : '' }}</p>
+          <div class="group">
+            <div v-for="d in shownDevices" :key="d.id" class="row stack device-card">
+              <div class="device-tools">
+                <strong class="lbl">{{ d.model || d.label }}<small v-if="d.current" class="me block">Это устройство</small></strong>
+                <button class="btn mini" :disabled="busy || loadingDevices" @click="revoke(d)">{{ d.current ? 'Выйти' : 'Отключить' }}</button>
+              </div>
+              <small class="muted block">{{ d.model ? d.label + ' · ' : '' }}{{ d.app ? 'Версия ' + d.app : 'Браузер' }} · {{ d.via }} · {{ d.ip }}</small>
+              <small class="muted block">Последний вход или запрос · {{ fmt(d.last) }}</small>
+              <template v-if="d.sync">
+                <small class="block">{{ d.sync.synced_at ? 'Синхронизация · ' + fmt(d.sync.synced_at) : 'Нет даты синхронизации' }}</small>
+                <small class="block" :class="{ warn: d.sync.conflicts }">В очереди · {{ d.sync.pending }} &nbsp; Конфликты · {{ d.sync.conflicts }}</small>
+                <small class="muted block">Отчёт получен {{ fmt(d.sync.reported_at) }}</small>
+              </template>
+              <small v-else-if="d.app" class="muted block">Нет отчёта об офлайн-изменениях</small>
+              <small v-if="d.cloud?.ok" class="muted block">Команды из облака читаются{{ d.cloud.last ? ' · ' + fmt(d.cloud.last) : '' }}</small>
+              <small v-for="(n, i) in d.notes" :key="i" class="block" :class="n.level === 'warn' ? 'warn' : 'muted'">{{ n.text }}</small>
+            </div>
+            <div v-if="!devs.devices.length" class="row"><span class="muted small">Пока никого нет.</span></div>
+            <div class="row"><button class="btn" :disabled="busy || loadingDevices" @click="revokeAll(true)">Отключить все, кроме этого</button></div>
+          </div>
+          <p class="group-note">Отключение завершает выбранный вход. Данные на устройстве сохраняются. Общие коды виджетов, облака и списков Kindle продолжают действовать. При потере устройства смените и эти коды. Кнопка «Отключить все, кроме этого» завершает и устаревшие входы.</p>
+        </template>
         <p v-else class="group-note">Пароль на вход не задан, поэтому вошедшие устройства не различаются.</p>
 
         <template v-if="devs.cloud_only.length">
@@ -141,6 +151,19 @@
         </template>
         <p v-if="devs.widget_last" class="group-note">Виджеты и приложения по токену «только чтение» последний раз читали данные {{ fmt(devs.widget_last) }}.</p>
       </template>
+      <h3 class="group-title">Вход по QR-коду</h3>
+      <div class="group">
+        <div class="row stack">
+          <div class="qr-line">
+            <button class="btn" :disabled="busy" @click="makeQr">{{ qr ? 'Новый код' : 'Показать код' }}</button>
+            <span v-if="qr" class="muted small">осталось {{ left }} с</span>
+          </div>
+          <img v-if="qr" class="qr" :src="qr" alt="QR-код для входа" width="220" height="220" />
+        </div>
+      </div>
+      <p class="group-note">Наведите камеру нового устройства: пароль вводить не нужно. Ссылка живёт 10 минут и срабатывает один раз.</p>
+
+
       <template v-if="dev && dev.pin">
         <template v-if="dev.log.length">
           <h3 class="group-title">Журнал безопасности</h3>
@@ -245,7 +268,10 @@ const props = defineProps({ part: { type: String, default: 'status' } })
 
 const st = ref(null)
 const kindleCode = ref('')
-watch(() => props.part, () => { kindleCode.value = '' })
+watch(() => props.part, (part) => {
+  kindleCode.value = ''
+  if (part === 'devices') loadDevices()
+})
 async function grantKindle(enabled) {
   if (st.value.kindle_lists && !confirm('Старый код для списков перестанет работать на всех читалках. Продолжить?')) return
   busy.value = true
@@ -293,6 +319,16 @@ const certText = computed(() => {
 })
 
 const devs = ref(null)
+const canOpenOffline = typeof window.HomeHubApp?.openOfflineEvents === 'function'
+function openOffline() { window.HomeHubApp.openOfflineEvents() }
+const loadingDevices = ref(false)
+const deviceError = ref('')
+const attentionOnly = ref(false)
+const needsAttention = (d) => d.sync?.pending || d.sync?.conflicts || d.notes?.some((n) => n.level === 'warn')
+const attentionCount = computed(() => devs.value?.devices.filter(needsAttention).length || 0)
+const shownDevices = computed(() => attentionOnly.value && attentionCount.value
+  ? devs.value.devices.filter(needsAttention) : devs.value.devices)
+
 const OS = { android: 'Android', ios: 'iPhone', mac: 'Mac' }
 const latestText = computed(() => {
   const l = devs.value?.latest || {}
@@ -300,8 +336,17 @@ const latestText = computed(() => {
   return parts.length ? `Сервер раздаёт приложения: ${parts.join(', ')}. ` : ''
 })
 async function loadDevices() {
-  try { dev.value = await api.sessions() } catch { /* список устройств необязателен */ }
-  try { devs.value = await api.devices() } catch { /* старый сервер */ }
+  if (loadingDevices.value) return
+  loadingDevices.value = true
+  deviceError.value = ''
+  try {
+    const [sessions, overview] = await Promise.all([api.sessions().catch(() => null), api.devices()])
+    dev.value = sessions
+    devs.value = overview
+    if (!attentionCount.value) attentionOnly.value = false
+  } catch {
+    deviceError.value = devs.value ? 'Не удалось обновить список. Показаны прежние данные.' : 'Список устройств недоступен.'
+  } finally { loadingDevices.value = false }
 }
 async function forget(c) {
   if (!confirm('Убрать файл команд этого телефона? Если телефон ещё в ходу, он появится снова после подключения.')) return
@@ -317,7 +362,7 @@ async function probe() {
   } catch (e) { err.value = String(e.message || e) } finally { busy.value = false }
 }
 async function revoke(d) {
-  if (!confirm(d.current ? 'Отключить это устройство? Придётся войти заново.' : `Отключить «${d.label}»?`)) return
+  if (!confirm(d.current ? 'Отключить это устройство? Придётся войти заново.' : `Завершить вход «${d.model || d.label}»? Общие коды останутся активными.`)) return
   busy.value = true; err.value = ''
   try {
     const r = await api.revokeSession(d.id)
@@ -329,7 +374,7 @@ async function revoke(d) {
 async function revokeAll(keep) {
   if (!confirm('Отключить все устройства, кроме этого?')) return
   busy.value = true; err.value = ''
-  try { dev.value = await api.revokeAll(keep); await load() ; await loadDevices() } catch (e) { err.value = String(e.message || e) } finally { busy.value = false }
+  try { dev.value = await api.revokeAll(keep); await loadDevices() } catch (e) { err.value = String(e.message || e) } finally { busy.value = false }
 }
 async function load() {
   if (props.part === 'devices') loadDevices()
@@ -368,6 +413,10 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <style scoped>
+.device-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.device-tools .group-title { margin: 8px 0; }
+.device-card { overflow-wrap: anywhere; }
+.device-card .lbl { min-width: 100px; }
 .qr-line { display: flex; align-items: center; gap: 12px; }
 .qr { display: block; margin: 8px 0 4px; border-radius: 10px; background: #fff; padding: 6px; align-self: center; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ink-3); }

@@ -154,7 +154,7 @@ def get_reminders(hours: int = 36, lead: int = 30, people: str | None = None):
 @router.get("/api/snapshot")
 def get_snapshot():
     """То же, что лежит в облаке (но без шифрования): виджет и напоминания на 7 дней."""
-    return snapshot.build(core.events, core.db, core.tz, weather_cfg=core.settings.weather)
+    return snapshot.build(core.events, core.db, core.tz, weather_cfg=core.settings.weather, can_write=core._writable)
 
 
 class CloudIn(BaseModel):

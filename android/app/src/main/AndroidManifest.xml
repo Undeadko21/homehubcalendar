@@ -24,6 +24,7 @@
         android:theme="@style/AppTheme"
         android:supportsRtl="false">
 
+        <activity android:name=".OfflineEventsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".LiveActivity" android:exported="false" />
         <activity android:name=".SnoozeActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Dialog.Alert" />
         <receiver android:name=".SnoozeReceiver" android:exported="false" />

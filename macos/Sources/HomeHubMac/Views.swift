@@ -101,6 +101,7 @@ struct ItemRow: View {
 // MARK: - Главное окно
 
 struct MainView: View {
+    @State private var offlineEditor = false
     @ObservedObject var model: AppModel
 
     var body: some View {
@@ -122,6 +123,12 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 460, minHeight: 560)
+        .toolbar {
+            if model.configured {
+                Button(model.changes.isEmpty ? "Офлайн-изменения" : "Очередь (\(model.changes.count))") { offlineEditor = true }
+            }
+        }
+        .sheet(isPresented: $offlineEditor) { OfflineEditor(model: model).id(model.revision) }
         .alert("Добавить фразой", isPresented: Binding(
             get: { model.quickEventError != nil },
             set: { if !$0 { model.quickEventError = nil } }

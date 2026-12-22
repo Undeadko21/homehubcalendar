@@ -21,19 +21,23 @@ public struct Event: Codable, Hashable, Identifiable {
     public let location: String?
     public let people: [String]
     public let uid: String?
+    public let revision: String?
+    public let calendar: String?
     public let recurring: Bool?
     public let calendars: [String]?
     public let duty: Duty?
     public let color: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, uid, recurring, title, start, end, allDay = "all_day", location, people, calendars, duty, color
+        case id, uid, revision, calendar, recurring, title, start, end, allDay = "all_day", location, people, calendars, duty, color
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         uid = try c.decodeIfPresent(String.self, forKey: .uid)
+        revision = try c.decodeIfPresent(String.self, forKey: .revision)
+        calendar = try c.decodeIfPresent(String.self, forKey: .calendar)
         recurring = try c.decodeIfPresent(Bool.self, forKey: .recurring)
         title = try c.decode(String.self, forKey: .title)
         start = try c.decode(String.self, forKey: .start)
@@ -54,6 +58,7 @@ public struct Event: Codable, Hashable, Identifiable {
     public init(id: String, title: String, start: String, end: String, allDay: Bool = false,
                 location: String? = nil, people: [String] = [], duty: Duty? = nil, color: String? = nil, calendars: [String]? = nil,
                 uid: String? = nil, recurring: Bool? = nil) {
+        self.revision = nil; self.calendar = nil
         self.uid = uid; self.recurring = recurring
         self.id = id; self.title = title; self.start = start; self.end = end
         self.allDay = allDay; self.location = location; self.people = people; self.duty = duty; self.color = color; self.calendars = calendars
@@ -87,6 +92,8 @@ public struct Reminder: Codable, Hashable, Identifiable {
 }
 
 public struct Snapshot: Codable {
+    public let offlineScope: String?
+    public let calendars: [OfflineCalendar]
     public let rangeStart: String?
     public let rangeEnd: String?
     public let generated: String
@@ -94,10 +101,12 @@ public struct Snapshot: Codable {
     public let events: [Event]
     public let reminders: [Reminder]
 
-    enum CodingKeys: String, CodingKey { case rangeStart = "range_start", rangeEnd = "range_end", generated, people, events, reminders }
+    enum CodingKeys: String, CodingKey { case offlineScope = "offline_scope", calendars, rangeStart = "range_start", rangeEnd = "range_end", generated, people, events, reminders }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        offlineScope = try c.decodeIfPresent(String.self, forKey: .offlineScope)
+        calendars = try c.decodeIfPresent([OfflineCalendar].self, forKey: .calendars) ?? []
         rangeStart = try c.decodeIfPresent(String.self, forKey: .rangeStart)
         rangeEnd = try c.decodeIfPresent(String.self, forKey: .rangeEnd)
         generated = try c.decodeIfPresent(String.self, forKey: .generated) ?? ""
@@ -107,6 +116,7 @@ public struct Snapshot: Codable {
     }
 
     public init(generated: String = "", people: [Person] = [], events: [Event] = [], reminders: [Reminder] = []) {
+        self.offlineScope = nil; self.calendars = []
         self.rangeStart = nil; self.rangeEnd = nil
         self.generated = generated; self.people = people; self.events = events; self.reminders = reminders
     }

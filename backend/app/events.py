@@ -8,7 +8,7 @@ import threading
 from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import absences, changes, escorts, live, routing, school
+from . import absences, changes, escorts, live, offline, routing, school
 from .db import Database
 from .expand import expand_ics
 
@@ -315,6 +315,7 @@ class EventService:
     def _build(self, start: datetime, end: datetime, cache: bool = False) -> list[dict]:
         people = {p["id"]: p for p in self.db.list_people()}
         raw: list[dict] = []
+        overrides = self.db.event_people()
         for cal in self.db.list_calendars():
             if cal["hidden"]:
                 continue
@@ -322,11 +323,13 @@ class EventService:
             for ics in self.db.objects_for(cal["key"]):
                 for occ in expand_ics(ics, start, end, self.tz, cache=cache):
                     d = occ.to_dict()
+                    if not d.get("recurring") and offline.single(ics):
+                        d["revision"] = offline.version(cal["key"], ics, overrides.get(d["uid"]))
                     d["calendar"] = cal["key"]
                     d["owners"] = owners
                     d["cal_private"] = bool(cal["private"])
                     raw.append(d)
-        return self._merge(raw, people, self.db.event_people())
+        return self._merge(raw, people, overrides)
 
     def _merge(self, raw: list[dict], people: dict[str, dict] | None = None,
                overrides: dict[str, list[str]] | None = None) -> list[dict]:
@@ -400,6 +403,8 @@ class EventService:
             m["calendars"] = list(dict.fromkeys(m["calendars"]))
             m["id"] = k
             m["private"] = private
+            if private or len(m["calendars"]) != 1:
+                m.pop("revision", None)
             if private:
                 m.update(title="Занят", location="", description="", url="", attendees=[])
             out.append(m)

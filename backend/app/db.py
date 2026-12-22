@@ -145,6 +145,17 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE list_items ADD COLUMN category TEXT;
     """,
+    # Квитанции не зависят от ротации журнала. Устройство может долго не выходить в сеть.
+    """
+    CREATE TABLE offline_receipts (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        queue_id TEXT,
+        status TEXT NOT NULL
+    );
+    CREATE INDEX offline_queue ON offline_receipts(queue_id) WHERE queue_id IS NOT NULL;
+    """,
 ]
 
 
