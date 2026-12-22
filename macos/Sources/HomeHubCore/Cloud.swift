@@ -10,6 +10,12 @@ public struct ConnectionCode: Equatable {
     public let publicURL: String?
     public let widgetToken: String?
 
+    /// Не подменяем адрес обновления Mac произвольным доменом из QR.
+    public var primaryServer: URL? {
+        guard let publicURL, publicURL.lowercased() == "https://homehubcalendar.ru" else { return nil }
+        return URL(string: "https://homehubcalendar.ru")
+    }
+
     public init(url: String, key: String, token: String?, publicURL: String? = nil, widgetToken: String? = nil) {
         self.url = url; self.key = key; self.token = token
         self.publicURL = publicURL; self.widgetToken = widgetToken

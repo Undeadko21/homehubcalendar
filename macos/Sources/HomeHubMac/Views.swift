@@ -105,7 +105,10 @@ struct MainView: View {
             if !model.configured {
                 ConnectView(model: model)
             } else if model.webOK, let url = model.webBase {
-                WebView(url: url, reloadToken: model.reloadToken)
+                WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars) { [revision = model.revision] keys in
+                    guard model.revision == revision else { return }
+                    if model.hiddenCalendars != keys { model.hiddenCalendars = keys }
+                }.id(model.revision)
             } else {
                 OfflineView(model: model)
             }
@@ -173,7 +176,7 @@ struct ConnectView: View {
         VStack(spacing: 16) {
             Image(systemName: "calendar").font(.system(size: 44)).foregroundStyle(.red)
             Text("Подключите календарь").font(.title2.weight(.semibold))
-            Text("Укажите адрес сервера дома или вставьте код подключения (он показан в настройках календаря → Подключение → Облако). Можно и то и другое: дома приложение ходит на сервер, вне дома читает снимок из облака.")
+            Text("Укажите адрес сервера или вставьте код подключения (он показан в настройках календаря → Подключение → Облако). Адрес HomeHub из кода имеет приоритет. Облако используется как резерв.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             SettingsForm(model: model, compact: true)
         }
@@ -203,9 +206,9 @@ struct SettingsForm: View {
     var body: some View {
         Form {
             Section("Подключение") {
-                TextField("Сервер дома", text: $model.serverURL, prompt: Text("http://192.168.0.10:8080"))
+                TextField("Адрес сервера", text: $model.serverURL, prompt: Text("https://homehubcalendar.ru"))
                     .autocorrectionDisabled()
-                TextField("Код подключения (вне дома)", text: $model.code, prompt: Text("hhc1.…"), axis: .vertical)
+                TextField("Код подключения", text: $model.code, prompt: Text("hhc1.…"), axis: .vertical)
                     .lineLimit(1...3).autocorrectionDisabled()
                 if !model.code.isEmpty && Cloud.parse(model.code) == nil {
                     Text("Код не распознан").font(.caption).foregroundStyle(.red)
@@ -263,7 +266,7 @@ struct SettingsForm: View {
                             Button("Установить сборку \(info.build)") { Task { await updater.install(info) } }
                         }
                     }
-                    Text("Новые версии берутся с сервера дома: проверка при запуске и раз в 6 часов, приложение перезапустится само.")
+                    Text("Новые версии берутся с сервера: проверка при запуске и раз в 6 часов, приложение перезапустится само.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Система") {

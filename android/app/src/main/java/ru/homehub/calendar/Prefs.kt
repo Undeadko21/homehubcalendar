@@ -1,10 +1,53 @@
 package ru.homehub.calendar
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Настройки приложения и кэш данных для виджета. */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("homehub", Context.MODE_PRIVATE)
+
+    companion object { const val VPS = "https://homehubcalendar.ru" }
+
+    val primary get() = publicUrl?.takeIf { it == VPS } ?: server
+    val cacheScope get() = java.util.UUID.nameUUIDFromBytes(
+        JSONArray(listOf(primary, server, cloudUrl, cloudKey, widgetToken)).toString().toByteArray()
+    ).toString()
+    fun saveWidget(scope: String, json: String) {
+        sp.edit().putString("cache_scope", scope).putString("widget_json", json).apply()
+    }
+
+    /** Смена подключения и постановка напоминаний не должны пересекаться. */
+    fun connect(context: Context, address: String?, code: Cloud.Code? = null) = synchronized(Reminders) {
+        val old = cacheScope
+        val edit = sp.edit().putString("server", address)
+        if (code != null || address != primary) {
+            edit.putString("cloud_url", code?.url).putString("cloud_key", code?.key)
+                .putString("cloud_token", code?.token).putString("public_url", code?.publicUrl)
+                .putString("widget_token", code?.widgetToken)
+        }
+        edit.apply()
+        if (old != cacheScope) {
+            Reminders.cancelAll(context)
+            context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+            shownReminders = emptySet()
+            lastOk = 0L
+            lastError = null
+            Widgets.renderAll(context)
+        }
+    }
+
+    var hidden: String?
+        get() = sp.getString("hidden_$cacheScope", null)
+        set(value) = sp.edit().putString("hidden_$cacheScope", value).apply()
+
+    fun filterSnapshot(raw: String): String {
+        val excluded = hidden ?: return raw
+        val root = JSONObject(raw)
+        root.optJSONArray("events")?.let { root.put("events", visibleEvents(it, excluded)) }
+        return root.toString()
+    }
 
     /** Адрес календаря, например http://192.168.0.188:8080 (без слеша в конце). */
     var server: String?
@@ -21,9 +64,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("widget_token", v).apply()
 
     /** Последний ответ /api/widget (JSON). */
-    var widgetJson: String?
-        get() = sp.getString("widget_json", null)
-        set(v) = sp.edit().putString("widget_json", v).apply()
+    val widgetJson: String?
+        get() {
+            val state = sp.all
+            return if (state["cache_scope"] == cacheScope) state["widget_json"] as? String else null
+        }
 
     /** Когда данные виджета последний раз удалось обновить (мс). */
     var lastOk: Long
@@ -162,4 +207,19 @@ fun normalizeServer(input: String): String? {
     val hostPart = s.substringAfter("://").substringBefore("/")
     if (s.startsWith("http://") && !hostPart.contains(":")) s = s.replaceFirst(hostPart, "$hostPart:8080")
     return s
+}
+
+internal fun visibleEvents(events: JSONArray, excluded: String?): JSONArray {
+    if (excluded == null) return events
+    val keys = JSONArray(excluded)
+    val hidden = (0 until keys.length()).map { keys.getString(it) }.toSet()
+    val result = JSONArray()
+    for (i in 0 until events.length()) {
+        val event = events.getJSONObject(i)
+        val sources = event.optJSONArray("calendars")
+        if (sources == null || sources.length() == 0 ||
+            (0 until sources.length()).any { sources.optString(it) !in hidden }
+        ) result.put(event)
+    }
+    return result
 }

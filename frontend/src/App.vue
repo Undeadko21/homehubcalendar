@@ -77,7 +77,7 @@
         <div v-if="net.offline && !state.kiosk" class="netbar" role="status">
           <span class="nb-ico" aria-hidden="true"><Ico name="warn" /></span>
           <span class="nb-txt">
-            <strong>{{ net.server ? 'Сервер дома не отвечает' : 'Нет связи с домом' }}</strong>
+            <strong>{{ net.server ? 'Сервер календаря не отвечает' : 'Нет связи с сервером' }}</strong>
             <small>Показываю сохранённое{{ savedText ? ', обновлено ' + savedText : '' }}. Изменения сейчас не сохранятся.</small>
           </span>
           <button class="btn sm filled" :disabled="retrying" @click="retry">{{ retrying ? '…' : 'Повторить' }}</button>

@@ -251,7 +251,11 @@ def get_widget(days: int = 2, people: str | None = None, date_from: date | None 
     soon = bd.upcoming(core.db.birthdays(), core.events.events(today, today + timedelta(days=15)), today.date(), 14)[:2]
     from .. import countdown
     near = [c for c in countdown.upcoming(core.events, core.db, core.tz) if 0 <= c["days"] <= 90][:1]
-    return widget.build(evs, plist, core.tz, now, days, only, soon, near, start_date=date_from)
+    result = widget.build(evs, plist, core.tz, now, days, only, soon, near, start_date=date_from)
+    if week:
+        result["calendars"] = [{"key": c["key"], "name": c["name"]} for c in core.db.list_calendars()
+                               if not c["hidden"]]
+    return result
 
 
 # ---------- шаблоны поездок по дням недели ----------

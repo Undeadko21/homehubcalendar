@@ -45,7 +45,7 @@ struct DesktopWidgetView: View {
     private func items(on day: Date) -> [(e: Event, start: Date?, end: Date?)] {
         let cal = Calendar.current
         let pick = model.menuPeople
-        let all = (model.snapshot?.events ?? []).filter { pick.isEmpty || !pick.isDisjoint(with: $0.people) }
+        let all = model.visibleEvents.filter { pick.isEmpty || !pick.isDisjoint(with: $0.people) }
         let out: [(e: Event, start: Date?, end: Date?)] = all.compactMap { e in
             guard let s = DateParse.parse(e.start), cal.isDate(s, inSameDayAs: day) else { return nil }
             let en = DateParse.parse(e.end)

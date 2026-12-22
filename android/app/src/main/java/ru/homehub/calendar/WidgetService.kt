@@ -35,7 +35,9 @@ private class Factory(private val context: Context, private val widgetId: Int, p
 
     override fun onDataSetChanged() {
         cfg = WidgetPrefs(context).get(widgetId)
-        val json = Prefs(context).widgetJson ?: run { rows = emptyList(); return }
+        val prefs = Prefs(context)
+        val hidden = prefs.hidden
+        val json = prefs.widgetJson ?: run { rows = emptyList(); return }
         val out = mutableListOf<Row>()
         val now = OffsetDateTime.now()
         try {
@@ -48,7 +50,7 @@ private class Factory(private val context: Context, private val widgetId: Int, p
             for (i in 0 until minOf(days.length(), cfg.days)) {
                 if (col >= 0 && i != col) continue   // колонка показывает ровно один день
                 val d = days.getJSONObject(i)
-                val evs = d.getJSONArray("events")
+                val evs = visibleEvents(d.getJSONArray("events"), hidden)
                 val list = (0 until evs.length()).map { evs.getJSONObject(it) }.filter { e ->
                     // Пока кэш не обновился, прячем уже закончившиеся события.
                     e.optBoolean("all_day") || runCatching { OffsetDateTime.parse(e.getString("end")).isAfter(now) }.getOrDefault(true)

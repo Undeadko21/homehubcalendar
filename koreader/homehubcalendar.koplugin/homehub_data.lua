@@ -30,7 +30,7 @@ function Data.token(input, decode_base64, decode_json)
 end
 
 local function line(value)
-    return type(value) == "string" and (value:gsub("%c", " "):match("^%s*(.-)%s*$")) or ""
+    return type(value) == "string" and (value:gsub("[%z\001-\031\127]", " "):match("^ *(.-) *$")) or ""
 end
 
 local function dateParts(date)
@@ -55,7 +55,22 @@ function Data.weekStart(date)
     return Data.offset(date, -((weekday + 5) % 7))
 end
 
-function Data.normalize(payload)
+-- Фильтр применяется при чтении, исходный снимок остаётся полным для работы без Wi-Fi.
+local function visibleSources(keys, hidden)
+    local sources = {}
+    local visible = false
+    if type(keys) == "table" then
+        for _, key in ipairs(keys) do
+            if type(key) == "string" and key ~= "" then
+                sources[#sources + 1] = key
+                if not hidden or not hidden[key] then visible = true end
+            end
+        end
+    end
+    if visible or #sources == 0 then return sources end
+end
+
+function Data.normalize(payload, hidden)
     if type(payload) ~= "table" or type(payload.days) ~= "table" then
         return nil
     end
@@ -63,7 +78,14 @@ function Data.normalize(payload)
     if not generated:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d") then
         return nil
     end
-    local result = { generated = generated, days = {} }
+    local result = { generated = generated, days = {}, calendars = {} }
+    if type(payload.calendars) == "table" then
+        for _, cal in ipairs(payload.calendars) do
+            if type(cal) == "table" and type(cal.key) == "string" and cal.key ~= "" and line(cal.name) ~= "" then
+                result.calendars[#result.calendars + 1] = { key = cal.key, name = line(cal.name) }
+            end
+        end
+    end
     if #payload.days < 2 or #payload.days > 7 then return end
     for i = 1, #payload.days do
         local day = payload.days[i]
@@ -76,9 +98,11 @@ function Data.normalize(payload)
         end
         local events = {}
         for _, item in ipairs(day.events) do
-            if type(item) == "table" and line(item.title) ~= "" then
+            local sources = type(item) == "table" and visibleSources(item.calendars, hidden)
+            if sources and line(item.title) ~= "" then
                 events[#events + 1] = {
                     title = line(item.title),
+                    calendars = sources,
                     time = line(item.time),
                     who = line(item.who),
                     location = line(item.location),

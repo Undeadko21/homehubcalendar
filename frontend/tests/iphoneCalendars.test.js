@@ -28,9 +28,9 @@ describe('Календари на iPhone', () => {
 
   it('обычный браузер игнорирует сохранённый выбор iPhone', async () => {
     localStorage.setItem('homecal.iphone.hiddenCalendars', '["ya/work"]')
-    const { state, isIPhoneApp, setCalendarShown, calendarEventVisible } = await openOn('Mozilla/5.0 (iPhone)')
+    const { state, calendarDevice, setCalendarShown, calendarEventVisible } = await openOn('Mozilla/5.0 (iPhone)')
     setCalendarShown('ya/home', false)
-    expect(isIPhoneApp).toBe(false)
+    expect(calendarDevice).toBe('')
     expect(state.hiddenCalendars).toEqual([])
     expect(calendarEventVisible({ calendars: ['ya/work'] })).toBe(true)
   })

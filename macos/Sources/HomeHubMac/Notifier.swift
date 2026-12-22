@@ -14,11 +14,42 @@ enum Notifier {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    static func schedule(_ snap: Snapshot, enabled: Bool, tripPeople: Set<String>, lead: Int) {
+    // Сериализуем добавления и удаление. Смена подключения ждёт уже начатый
+    // center.add, а снятые с очереди задания не могут восстановить старую запись.
+    @MainActor private static var queue: Task<Void, Never>?
+    private static let scopeKey = "hh.notificationScope"
+
+    @MainActor static func resetConnection() {
+        let defaults = UserDefaults.standard
+        defaults.set(UUID().uuidString, forKey: scopeKey)
+        defaults.removeObject(forKey: "hh.shownAlerts")
+        guard available else { return }
+        let previous = queue
+        previous?.cancel()
+        queue = Task {
+            await previous?.value
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            center.removePendingNotificationRequests(withIdentifiers: pending.map { $0.identifier }.filter { $0.hasPrefix("hh:") })
+            let delivered = await center.deliveredNotifications()
+            center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter {
+                $0.hasPrefix("hh:") || $0.hasPrefix("hh-done-")
+            })
+            center.setNotificationCategories([])
+        }
+    }
+
+    @MainActor static func schedule(_ snap: Snapshot, enabled: Bool, tripPeople: Set<String>, lead: Int) {
         guard available else { return }
         let center = UNUserNotificationCenter.current()
         let reminders = snap.reminders
-        center.getPendingNotificationRequests { pending in
+        let scope = UserDefaults.standard.string(forKey: scopeKey)
+        let previous = queue
+        queue = Task {
+            await previous?.value
+            guard !Task.isCancelled, scope == UserDefaults.standard.string(forKey: scopeKey) else { return }
+            let pending = await center.pendingNotificationRequests()
+            guard !Task.isCancelled, scope == UserDefaults.standard.string(forKey: scopeKey) else { return }
             let ours = pending.map { $0.identifier }.filter { $0.hasPrefix("hh:") }
             center.removePendingNotificationRequests(withIdentifiers: ours)
             guard enabled else { return }
@@ -56,6 +87,7 @@ enum Notifier {
             items.sort { $0.0 < $1.0 }
             var categories: Set<UNNotificationCategory> = []
             for (fire, r) in items.prefix(60) {
+                guard !Task.isCancelled, scope == defaults.string(forKey: scopeKey) else { return }
                 let content = UNMutableNotificationContent()
                 content.title = r.title
                 content.body = r.text ?? ""
@@ -63,10 +95,10 @@ enum Notifier {
                 if let (cat, ops) = tripCategory(r, tripPeople: tripPeople) {
                     categories.insert(cat)
                     content.categoryIdentifier = cat.identifier
-                    content.userInfo = ["ops": ops]
+                    content.userInfo = ["ops": ops, "scope": scope ?? ""]
                 }
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, fire.timeIntervalSinceNow), repeats: false)
-                center.add(UNNotificationRequest(identifier: "hh:" + r.id, content: content, trigger: trigger))
+                try? await center.add(UNNotificationRequest(identifier: "hh:" + r.id, content: content, trigger: trigger))
             }
             center.setNotificationCategories(categories)
         }
@@ -121,11 +153,15 @@ enum Notifier {
     /// Нажали кнопку в уведомлении: отправить команду и показать короткий итог.
     static func handle(_ response: UNNotificationResponse, done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        guard let ops = info["ops"] as? [String: [String: String]], let op = ops[response.actionIdentifier],
-              let code = code else { done(); return }
+        let scope = info["scope"] as? String ?? ""
+        guard scope == (UserDefaults.standard.string(forKey: scopeKey) ?? ""),
+              let ops = info["ops"] as? [String: [String: String]], let op = ops[response.actionIdentifier],
+              let code = code,
+              scope == (UserDefaults.standard.string(forKey: scopeKey) ?? "") else { done(); return }
         Task {
             var body = "Отправлено, календарь обновится в течение минуты"
             do { try await Cloud.sendOp(code, op: op) } catch { body = "Не удалось отправить: \(error.localizedDescription)" }
+            guard scope == (UserDefaults.standard.string(forKey: scopeKey) ?? "") else { done(); return }
             let content = UNMutableNotificationContent()
             content.title = op["person"] == nil ? "Назначение снято" : "Готово"
             content.body = body

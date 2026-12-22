@@ -6,7 +6,7 @@ export const CLIENT_ID = Math.random().toString(36).slice(2, 12)
 let onAuth = null
 export function setAuthHandler(fn) { onAuth = fn }
 
-// Состояние связи с сервером: экран показывает спокойную полосу «Нет связи с домом» вместо технической ошибки.
+// Состояние связи с сервером: экран показывает спокойную полосу «Нет связи с сервером» вместо технической ошибки.
 import { reactive } from 'vue'
 export const net = reactive({ offline: false, since: null, lastOk: null, server: false })
 
@@ -39,7 +39,7 @@ async function request(method, url, body, signal) {
   }
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     markDown(true)
-    const err = new Error('Сервер дома не отвечает')
+    const err = new Error('Сервер календаря не отвечает')
     err.offline = true
     throw err
   }

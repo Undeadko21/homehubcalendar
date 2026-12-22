@@ -6,6 +6,27 @@ final class CoreTests: XCTestCase {
     let blob = "It3BPRnN33FPPL5bRqRSuPbfDQEqYZNWsgFjGG95WuL+WJedFhm6nrH2PPaSeYIVAP0gZumsddZQ6mCdu/zCtDEq+pNFby2MzksaiGYK8a+ciNEzgmf194a8eR4gy0lo26S9T39G2uA5XT39xbznDUZi8UvM4w2rlcLNa2s5Efvg3zB4JcGiUoSemwHxyU8="
     let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
+    func testMergedAndLegacyCalendarVisibility() {
+        func visible(_ calendars: [String]?) -> Bool {
+            Event(id: "1", title: "Тест", start: "", end: "", calendars: calendars)
+                .isVisible(hiding: ["work", "school"])
+        }
+        XCTAssertFalse(visible(["work", "school"]))
+        XCTAssertTrue(visible(["work", "family"]))
+        XCTAssertTrue(visible(nil))
+        XCTAssertTrue(visible([]))
+    }
+
+    func testTrustedPrimaryServer() {
+        func server(_ url: String?) -> URL? {
+            ConnectionCode(url: "", key: "", token: nil, publicURL: url).primaryServer
+        }
+        XCTAssertEqual(server("https://homehubcalendar.ru")?.host, "homehubcalendar.ru")
+        XCTAssertNil(server("https://homehubcalendar.ru.invalid"))
+        XCTAssertNil(server("http://homehubcalendar.ru"))
+        XCTAssertNil(server(nil))
+    }
+
     func testDecryptsServerBlob() throws {
         let plain = try Cloud.decrypt(key: Cloud.base64url(key)!, blob: Data(base64Encoded: blob)!)
         let snap = try Snapshot.decode(plain)

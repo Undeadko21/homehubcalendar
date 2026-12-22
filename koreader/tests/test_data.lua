@@ -63,3 +63,55 @@ assert(week.days[1].unavailable and not week.days[2].unavailable)
 assert(Data.render(week, 1):find("Расписание не загружено", 1, true))
 assert(not Data.normalize { generated = cache.generated, days = {cache.days[2], cache.days[1]} })
 print("KOReader: начало недели, переход месяца и года, старый кэш и пустые дни проверены.")
+
+local snapshot = assert(Data.normalize {
+    generated = cache.generated,
+    calendars = { { key = "a", name = "Работа" }, { key = "b", name = "Семья" }, false },
+    days = {
+        { date = "2026-11-24", events = {
+            { title = "Встреча", calendars = { "a" } },
+            { title = "Ужин", calendars = { "a", "b" } },
+            { title = "Праздник" },
+        } },
+        cache.days[2],
+    },
+})
+assert(#snapshot.calendars == 2 and snapshot.calendars[2].name == "Семья")
+local filtered = Data.normalize(snapshot, { a = true })
+local agenda = Data.weekView(filtered, "2026-11-24").days[2].events
+assert(#agenda == 2 and agenda[1].title == "Ужин")
+local both = Data.normalize(snapshot, { a = true, b = true })
+assert(#both.days[1].events == 1 and both.days[1].events[1].title == "Праздник")
+assert(#Data.normalize(snapshot, {}).days[1].events == 3)
+assert(#Data.normalize(cache, { a = true }).days[1].events == 1)
+print("KOReader: локальный выбор, объединённые события и полный кеш проверены.")
+
+-- Минимальная имитация KOReader без доступа к сети или файлам пользователя.
+local settings = { schedule = snapshot, widget_token = token, week_schedules = { week = snapshot } }
+function settings:readSetting(key) return self[key] end
+function settings:saveSetting(key, value) self[key] = value end
+function settings:delSetting(key) self[key] = nil end
+function settings:flush() self.writes = (self.writes or 0) + 1 end
+for _, module in ipairs({
+    "datastorage", "dispatcher", "ui/event", "device", "ui/widget/infomessage",
+    "ui/widget/inputdialog", "ui/network/manager", "ui/uimanager", "json", "mime",
+}) do package.loaded[module] = {} end
+local widget = { extend = function(_, def) return def end }
+package.loaded["ui/widget/container/widgetcontainer"] = widget
+package.loaded["ui/widget/textviewer"] = widget
+package.loaded.luasettings = { open = function() return settings end }
+local plugin = dofile("koreader/homehubcalendar.koplugin/main.lua")
+plugin.settings = settings
+local menu = plugin:calendarMenu()
+assert(menu[1].checked_func() and menu[2].checked_func())
+menu[1].callback()
+assert(not plugin:calendarMenu()[1].checked_func() and menu[2].checked_func())
+assert(settings.writes == 1 and #settings.schedule.days[1].events == 3)
+assert(plugin:saveConnection(token) and settings.hidden_calendars.a)
+local remove = os.remove
+os.remove = function() end
+settings.file = "mock"
+assert(plugin:saveConnection(string.rep("b", 32)))
+os.remove = remove
+assert(not settings.hidden_calendars and not settings.schedule and not settings.week_schedules)
+print("KOReader: выбор в меню, сохранение и смена подключения проверены.")

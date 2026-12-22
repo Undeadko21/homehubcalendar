@@ -25,12 +25,7 @@ class ConnectActivity : Activity() {
             return
         }
         val p = Prefs(this)
-        p.cloudUrl = parsed.url
-        p.cloudKey = parsed.key
-        p.cloudToken = parsed.token
-        p.publicUrl = parsed.publicUrl
-        p.widgetToken = parsed.widgetToken
-        if (p.server == null && parsed.publicUrl != null) p.server = parsed.publicUrl
+        p.connect(this, p.server ?: parsed.publicUrl, parsed)
         Widgets.refreshNow(this)
         val next = if (p.server == null) SetupActivity::class.java else MainActivity::class.java
         startActivity(Intent(this, next).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))

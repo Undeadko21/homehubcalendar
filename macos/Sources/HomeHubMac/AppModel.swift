@@ -26,18 +26,16 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
 
-    @Published var serverURL: String { didSet { defaults.set(serverURL, forKey: "serverURL"); failures = 0; Task { await refresh() } } }
-    @Published var code: String { didSet { defaults.set(code, forKey: "cloudCode"); Task { await refresh() } } }
+    @Published var serverURL: String { didSet { if oldValue != serverURL { resetConnection() }; defaults.set(serverURL, forKey: "serverURL") } }
+    @Published var code: String { didSet { if oldValue != code { resetConnection() }; defaults.set(code, forKey: "cloudCode") } }
     @Published var menuPeople: Set<String> { didSet { defaults.set(Array(menuPeople), forKey: "menuPeople") } }
     @Published var tripPeople: Set<String> { didSet { defaults.set(Array(tripPeople), forKey: "tripPeople"); reschedule() } }
     @Published var notify: Bool { didSet { defaults.set(notify, forKey: "notify"); if notify { Notifier.requestAuthorization() }; reschedule() } }
     @Published var lead: Int { didSet { defaults.set(lead, forKey: "lead"); reschedule() } }
 
-    #if os(iOS)
     @Published var hiddenCalendars: Set<String>? {
         didSet { defaults.set(hiddenCalendars?.sorted(), forKey: "hiddenCalendars") }
     }
-    #endif
 
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var source: Source = .none
@@ -53,15 +51,14 @@ final class AppModel: ObservableObject {
     init() {
         serverURL = defaults.string(forKey: "serverURL") ?? ""
         code = defaults.string(forKey: "cloudCode") ?? ""
-        #if os(iOS)
         hiddenCalendars = defaults.stringArray(forKey: "hiddenCalendars").map { Set($0) }
-        #endif
         menuPeople = Set(defaults.stringArray(forKey: "menuPeople") ?? [])
         tripPeople = Set(defaults.stringArray(forKey: "tripPeople") ?? [])
         notify = defaults.object(forKey: "notify") as? Bool ?? true
         lead = defaults.object(forKey: "lead") as? Int ?? 30
         if let data = try? Data(contentsOf: Self.cacheURL), let snap = try? Snapshot.decode(data) {
             snapshot = snap
+            lastUpdate = DateParse.parse(snap.generated)
             source = .cache
         }
         start()
@@ -105,30 +102,18 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    /// Сейчас данные идут через публичный адрес (дом недоступен).
-    @Published var viaInternet = false
-
-    /// Адрес для окна календаря: дома — домашний, вне дома — публичный из кода подключения.
-    var webBase: URL? {
-        if viaInternet, let s = Cloud.parse(code)?.publicURL, let u = URL(string: s) { return u }
-        return serverBase
-    }
+    var webBase: URL? { Cloud.parse(code)?.primaryServer ?? serverBase }
 
     var configured: Bool { serverBase != nil || Cloud.parse(code) != nil }
     var people: [Person] { snapshot?.people ?? [] }
 
-    var upcoming: [AgendaItem] {
-        let events = snapshot?.events ?? []
-        #if os(iOS)
+    var visibleEvents: [Event] {
         let hidden = hiddenCalendars ?? []
-        let visible = events.filter { event in
-            guard let calendars = event.calendars, !calendars.isEmpty else { return true }
-            return calendars.contains { !hidden.contains($0) }
-        }
-        return Agenda.upcoming(visible, people: menuPeople, now: now)
-        #else
-        return Agenda.upcoming(events, people: menuPeople, now: now)
-        #endif
+        return (snapshot?.events ?? []).filter { $0.isVisible(hiding: hidden) }
+    }
+
+    var upcoming: [AgendaItem] {
+        Agenda.upcoming(visibleEvents, people: menuPeople, now: now)
     }
 
     var menuTitle: String { Agenda.menuTitle(upcoming.first, now: now) }
@@ -136,9 +121,9 @@ final class AppModel: ObservableObject {
     var statusText: String {
         let t = lastUpdate.map { Self.time.string(from: $0) } ?? ""
         switch source {
-        case .server: return (viaInternet ? "Через интернет · " : "Сервер дома · ") + t
+        case .server: return "Сервер · " + t
         case .cloud: return "Через облако · \(t)"
-        case .cache: return "Нет связи, показан последний снимок"
+        case .cache: return (error == nil ? "Сохранено" : "Нет связи") + (lastUpdate.map { " · " + $0.formatted(date: .numeric, time: .shortened) } ?? "")
         case .none: return configured ? "Загружаю…" : "Не подключено"
         }
     }
@@ -161,23 +146,60 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private(set) var revision = 0
+    private var pendingRefresh: Task<Void, Never>?
+
+    private func resetConnection() {
+        revision += 1
+        // Явное пустое множество приоритетнее старого localStorage в WebView.
+        hiddenCalendars = []
+        Notifier.resetConnection()
+        snapshot = nil
+        lastUpdate = nil
+        source = .none
+        error = nil
+        failures = 0
+        webOK = false
+        try? FileManager.default.removeItem(at: Self.cacheURL)
+        pendingRefresh?.cancel()
+        pendingRefresh = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            await refresh()
+        }
+    }
+
     func refresh() async {
         guard !busy else { return }
         busy = true
-        defer { busy = false }
+        let request = revision
+        defer {
+            busy = false
+            if request != revision { Task { await refresh() } }
+        }
         now = Date()
         var problems: [String] = []
-        if let base = serverBase {
+        let connection = Cloud.parse(code)
+        if let base = webBase {
             do {
-                let data = try await fetchServer(base)
+                let data: Data
+                if let connection, connection.primaryServer == base, connection.widgetToken != nil {
+                    do {
+                        data = try await Cloud.fetchPublic(connection)
+                    } catch CloudError.badResponse(401) {
+                        data = try await fetchServer(base)
+                    }
+                } else {
+                    data = try await fetchServer(base)
+                }
+                guard request == revision else { return }
                 try accept(data, from: .server)
-                viaInternet = false
                 failures = 0
                 webOK = true
                 return
             } catch {
+                guard request == revision else { return }
                 if case AppError.pin = error {
-                    // Сервер отвечает, но нужен вход: показываем окно календаря, чтобы человек мог ввести пароль.
                     failures = 0
                     webOK = true
                 } else {
@@ -189,21 +211,10 @@ final class AppModel: ObservableObject {
         } else {
             webOK = false
         }
-        if let c = Cloud.parse(code) {
-            if c.publicURL != nil, c.widgetToken != nil {
-                do {
-                    let data = try await Cloud.fetchPublic(c)
-                    try accept(data, from: .server)
-                    viaInternet = true
-                    webOK = true
-                    self.error = nil
-                    return
-                } catch {
-                    problems.append("Интернет: \(describe(error))")
-                }
-            }
+        if let c = connection {
             do {
                 let plain = try await Cloud.fetch(c)
+                guard request == revision else { return }
                 try accept(plain, from: .cloud)
                 self.error = nil
                 return
@@ -211,6 +222,7 @@ final class AppModel: ObservableObject {
                 problems.append("Облако: \(describe(error))")
             }
         }
+        guard request == revision else { return }
         self.error = problems.isEmpty ? nil : problems.joined(separator: "\n")
         if snapshot != nil { source = .cache }
     }
@@ -240,7 +252,7 @@ final class AppModel: ObservableObject {
         let snap = try Snapshot.decode(data)
         snapshot = snap
         source = s
-        lastUpdate = Date()
+        lastUpdate = DateParse.parse(snap.generated) ?? Date()
         error = nil
         try? FileManager.default.createDirectory(at: Self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: Self.cacheURL, options: .atomic)

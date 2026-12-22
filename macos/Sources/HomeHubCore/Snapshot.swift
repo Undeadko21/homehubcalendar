@@ -42,6 +42,11 @@ public struct Event: Codable, Hashable, Identifiable {
         color = try c.decodeIfPresent(String.self, forKey: .color)
     }
 
+    public func isVisible(hiding hidden: Set<String>) -> Bool {
+        guard let calendars, !calendars.isEmpty else { return true }
+        return calendars.contains { !hidden.contains($0) }
+    }
+
     public init(id: String, title: String, start: String, end: String, allDay: Bool = false,
                 location: String? = nil, people: [String] = [], duty: Duty? = nil, color: String? = nil, calendars: [String]? = nil) {
         self.id = id; self.title = title; self.start = start; self.end = end
