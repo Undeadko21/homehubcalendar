@@ -17,6 +17,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Data = require("homehub_data")
+local Layout = require("homehub_layout")
 
 local Screen = Device.screen
 local BLACK = Blitbuffer.COLOR_BLACK
@@ -47,14 +48,15 @@ local function text(value, width, size, bold)
     }
 end
 
-local function eventRow(event, width, clock_width, compact)
+local function eventRow(event, width, clock_width, compact, factor)
+    local function size(base) return math.floor(base * factor + 0.5) end
     local gap = scale(12)
     local description_width = width - clock_width - gap
     local description = VerticalGroup:new { align = "left", allow_mirroring = false }
-    description[1] = text(event.title, description_width, compact and 21 or 23, true)
+    description[1] = text(event.title, description_width, size(compact and 21 or 23), true)
     for _, detail in ipairs({ event.who, event.location }) do
         if detail ~= "" then
-            description[#description + 1] = text(detail, description_width, 17)
+            description[#description + 1] = text(detail, description_width, size(17))
         end
     end
     if event.note ~= "" then
@@ -65,17 +67,17 @@ local function eventRow(event, width, clock_width, compact)
             description[#description + 1] = FrameContainer:new {
                 padding = padding,
                 bordersize = border,
-                text(note, description_width - 2 * (padding + border), 17, true),
+                text(note, description_width - 2 * (padding + border), size(17), true),
             }
         else
-            description[#description + 1] = text(event.note, description_width, 17)
+            description[#description + 1] = text(event.note, description_width, size(17))
         end
     end
     local clock = event.time:gsub("^(%d%d:%d%d)–(%d%d:%d%d)$", "%1\n– %2")
     return HorizontalGroup:new {
         align = "top",
         allow_mirroring = false,
-        text(clock, clock_width, 18, true),
+        text(clock, clock_width, size(18), true),
         HorizontalSpan:new { width = gap },
         description,
     }
@@ -95,62 +97,153 @@ local function headline(value, width, size)
     }
 end
 
-function DayPage:weekColumn(width, height)
-    local group = VerticalGroup:new { align = "left", allow_mirroring = false }
-    local row_h = math.floor(height / 7)
-    self.week_row_height = row_h
-    for i, day in ipairs(self.cache.days) do
-        local inset = scale(7)
-        local divider = i < 7 and 1 or 0
-        local border = i == self.day_index and scale(2) or 0
-        local line = CenterContainer:new {
-            dimen = Geom:new { w = width - 2 * (inset + border), h = row_h - divider - 2 * (inset + border) },
-            headline(Data.shortDay(day.date), width - 2 * (inset + border), 19),
-        }
-        group[#group + 1] = FrameContainer:new {
-            padding = inset, bordersize = border, radius = 0, line,
-        }
-        if divider > 0 then
-            group[#group + 1] = LineWidget:new { dimen = Geom:new { w = width, h = divider } }
+local function cell(label, w, h, font, selected, day, today)
+    local edge = selected and scale(2) or 0
+    local max_w = w - edge * 2 - 2
+    local group = VerticalGroup:new { align = "center", allow_mirroring = false }
+    if label then
+        local unknown = day and day.unavailable
+        -- Нет данных и пустой день различаются даже без цвета.
+        group[1] = headline(label .. (unknown and "?" or ""), max_w, font)
+        if day and not unknown and #day.events > 0 then
+            local bar = math.floor((max_w - 2) * math.min(4, #day.events) / 5)
+            group[2] = rule(math.max(1, bar), 2)
         end
+    else
+        group[1] = space(1)
     end
-    return group
+    return FrameContainer:new {
+        padding = 0, bordersize = edge, radius = 0,
+        background = today and Blitbuffer.COLOR_GRAY_E or WHITE,
+        CenterContainer:new {
+            dimen = Geom:new { w = w - 2 * edge, h = h - 2 * edge },
+            group,
+        },
+    }
+end
+
+-- В альбомной ориентации сетка слева, в книжной над расписанием.
+function DayPage:calendar(width, height, x, y, selected)
+    local month = self.mode == "month"
+    local column = not month and self.landscape
+    local cols = column and 1 or 7
+    local dates, rows = {}, column and 7 or 1
+    local days = {}
+    if month then
+        dates, rows = Layout.monthGrid(selected)
+        for date, day in pairs(self.month_days or {}) do days[date] = day end
+    end
+    for i, day in ipairs(self.cache.days) do
+        if not month then dates[i] = day.date end
+        if not days[day.date] then days[day.date] = day end
+    end
+    local grid = VerticalGroup:new { align = "left", allow_mirroring = false }
+    local w = math.floor(width / cols)
+    local legend_h = column and 0 or math.min(scale(23), math.floor(height / (rows + 1)))
+    local h = math.floor((height - legend_h) / rows)
+    local font = math.min(column and 19 or 18, math.max(10, math.floor((h - scale(7)) * 10 / scale(14))))
+    local function row()
+        return HorizontalGroup:new { align = "center", allow_mirroring = false }
+    end
+    if not column then
+        local labels = row()
+        for i, label in ipairs({"ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"}) do
+            labels[i] = cell(label, w, legend_h, math.min(14, font))
+        end
+        grid[1] = labels
+    end
+    for i = 1, rows do
+        local line = row()
+        for j = 1, cols do
+            local date = dates[(i - 1) * cols + j]
+            local day = date and (days[date] or { unavailable = true })
+            local label = date and (column and Data.shortDay(date) or tostring(tonumber(date:sub(9))))
+            line[j] = cell(label, w, h - 1, font, date == selected, day, date == self.today)
+        end
+        grid[#grid + 1] = line
+        grid[#grid + 1] = LineWidget:new { dimen = Geom:new { w = width, h = 1 } }
+    end
+    self.grid = { x = x, y = y + legend_h, w = w, h = h, rows = rows, cols = cols, dates = dates }
+    self.ges_events.GridSwipe = {
+        GestureRange:new {
+            ges = "swipe", range = Geom:new { x = x, y = y, w = width, h = height },
+        },
+    }
+    self.ges_events.SelectDay = {
+        GestureRange:new {
+            ges = "tap", range = Geom:new { x = x, y = y + legend_h, w = cols * w, h = rows * h },
+        },
+    }
+    return grid
+end
+
+function DayPage:onGridSwipe(_, gesture)
+    if gesture.direction == "west" then return self.turn_day(1) end
+    if gesture.direction == "east" then return self.turn_day(-1) end
 end
 
 function DayPage:onSelectDay(_, gesture)
-    local index = math.floor((gesture.pos.y - self.week_top) / self.week_row_height) + 1
-    local day = self.cache.days[index]
-    if day then self.select_day(day.date) end
+    local date = Layout.hit(self.grid, gesture.pos.x, gesture.pos.y)
+    if date then self.select_day(date) end
     return true
 end
 
+function DayPage:footer(width)
+    local buttons = {}
+    if self.set_mode and self.mode ~= "desk" then
+        local function tab(label, mode)
+            return { text = self.mode == mode and "· " .. label .. " ·" or label,
+                callback = function() self.set_mode(mode) end }
+        end
+        buttons[1] = { tab("День", "day"), tab("Неделя", "week"), tab("Месяц", "month"),
+            { text = "Меню", callback = self.open_menu } }
+    end
+    for _, line in ipairs(self.buttons) do buttons[#buttons + 1] = line end
+    return ButtonTable:new { width = width, buttons = buttons, show_parent = self, font_size = 16 }
+end
+
 function DayPage:init()
+    self.mode = self.mode or (self.landscape and "week" or "day")
+    local month, desk = self.mode == "month", self.mode == "desk"
+    local calendar = month or self.mode == "week"
+    local side = calendar and self.landscape
+    local factor = (desk and 1.28 or 1) * (self.font_scale or 1)
     local screen_width, screen_height = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new { w = screen_width, h = screen_height }
     self.key_events.Close = { { "Back" } }
     local margin = scale(self.landscape and 12 or 18)
     local width = screen_width - 2 * margin
     local day = self.cache.days[self.day_index]
-    local number, month, weekday = Data.dayHeading(day.date)
-    local month_name = month:gsub(" %d%d%d%d$", "")
+    local number, month_year, weekday = Data.dayHeading(day.date)
+    local month_name = month_year:gsub(" %d%d%d%d$", "")
     local relative = Data.relativeDay(self.cache, self.day_index, self.today)
     local daily_title = weekday .. ", " .. number .. " " .. month_name
     local header = VerticalGroup:new {
         align = "left", allow_mirroring = false,
-        headline(self.landscape and Data.weekHeading(self.cache.days[1].date) or daily_title, width, 32),
+        headline(month and Layout.monthHeading(day.date) or
+            (calendar and Data.weekHeading(self.cache.days[1].date) or daily_title), width, desk and 36 or 28),
         space(6),
         rule(width, 2),
     }
-    local footer = ButtonTable:new { width = width, buttons = self.buttons, show_parent = self, font_size = 17 }
+    local footer = self:footer(width)
     local viewport = math.max(1, screen_height - 2 * margin - header:getSize().h - footer:getSize().h - scale(10))
-    local left = self.landscape and math.min(scale(100), math.floor(width / 4)) or 0
-    local gap = self.landscape and scale(12) or 0
+    local left = side and (month and math.floor(width * 0.49) or math.min(scale(100), math.floor(width / 4))) or 0
+    local gap = side and scale(12) or 0
+    local grid
+    if calendar then
+        local height = side and viewport or (month and math.floor(viewport * 0.55) or scale(66))
+        grid = self:calendar(side and left or width, height, margin, margin + header:getSize().h, day.date)
+        if not side then
+            header = VerticalGroup:new { align = "left", allow_mirroring = false, header, grid }
+            viewport = math.max(1, viewport - grid:getSize().h)
+        end
+    end
     local agenda_width = width - left - gap * 2
     local content_width = agenda_width - ScrollableContainer:getScrollbarWidth()
     local agenda = VerticalGroup:new { align = "left", allow_mirroring = false }
     agenda[#agenda + 1] = space(7)
-    if self.landscape then
-        agenda[#agenda + 1] = headline(daily_title, content_width, 24)
+    if calendar then
+        agenda[#agenda + 1] = headline(daily_title, content_width, side and month and 20 or 23)
     elseif relative then
         agenda[#agenda + 1] = text(relative, content_width, 18, true)
     end
@@ -163,15 +256,15 @@ function DayPage:init()
     end
     agenda[#agenda + 1] = space(7)
     if day.unavailable then
-        agenda[#agenda + 1] = text("Расписание не загружено. Нажмите «Обновить».", content_width, 21)
+        local hint = desk and "Расписание не загружено." or "Расписание не загружено. Нажмите «Обновить»."
+        agenda[#agenda + 1] = text(hint, content_width, 21)
     elseif #day.events == 0 then
         agenda[#agenda + 1] = text("На этот день событий нет.", content_width, 21)
     end
-    local clock_width = math.floor(content_width * 0.23)
-    if self.landscape then clock_width = math.min(clock_width, scale(100)) end
+    local clock_width = math.min(math.floor(content_width * 0.34), scale(math.floor(80 * factor)))
     for _, event in ipairs(day.events) do
         agenda[#agenda + 1] = space(7)
-        agenda[#agenda + 1] = eventRow(event, content_width, clock_width, self.landscape)
+        agenda[#agenda + 1] = eventRow(event, content_width, clock_width, side, factor)
         agenda[#agenda + 1] = space(8)
         agenda[#agenda + 1] = rule(content_width, 1)
     end
@@ -181,18 +274,10 @@ function DayPage:init()
     }
     self.cropping_widget = scroll
     local body = scroll
-    if self.landscape then
-        local column = self:weekColumn(left, viewport)
-        self.week_top = margin + header:getSize().h
-        self.ges_events.SelectDay = {
-            GestureRange:new {
-                ges = "tap",
-                range = Geom:new { x = margin, y = self.week_top, w = left, h = 7 * self.week_row_height },
-            },
-        }
+    if side then
         body = HorizontalGroup:new {
             align = "top", allow_mirroring = false,
-            column,
+            grid,
             HorizontalSpan:new { width = gap - 1 },
             LineWidget:new { dimen = Geom:new { w = 1, h = viewport } },
             HorizontalSpan:new { width = gap },

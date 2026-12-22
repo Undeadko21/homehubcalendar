@@ -235,9 +235,10 @@ def get_free(people: str, start: str, end: str, day_from: str = "08:00", day_to:
 
 
 @router.get("/api/widget")
-def get_widget(days: int = 2, people: str | None = None, date_from: date | None = None, week: bool = False):
+def get_widget(days: int = 2, people: str | None = None, date_from: date | None = None, week: bool = False,
+               kindle: bool = False):
     """Готовые к показу события для виджета: сегодня (оставшиеся) и следующие дни."""
-    days = max(1, min(days, 7))
+    days = 42 if kindle and week and days == 42 else max(1, min(days, 7))
     now = datetime.now(core.tz)
     if date_from is None and week:
         date_from = now.date() - timedelta(days=now.weekday())
@@ -253,6 +254,7 @@ def get_widget(days: int = 2, people: str | None = None, date_from: date | None 
     near = [c for c in countdown.upcoming(core.events, core.db, core.tz) if 0 <= c["days"] <= 90][:1]
     result = widget.build(evs, plist, core.tz, now, days, only, soon, near, start_date=date_from)
     if week:
+        result["koreader_version"] = "0.5.0"
         result["calendars"] = [{"key": c["key"], "name": c["name"]} for c in core.db.list_calendars()
                                if not c["hidden"]]
     return result

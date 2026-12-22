@@ -9,6 +9,7 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import access, core, devices
+from . import kindle
 
 router = APIRouter()
 _TEMPLATE = Path(__file__).resolve().parent.parent / "vps_install.sh"
@@ -30,6 +31,7 @@ def _state() -> dict:
     return {
         "public_url": access.public_url(db),
         "widget": access.enabled(db, "widget"),
+        "kindle_lists": bool(db.kv_get(kindle.KEY)[0]),
         "vps": {"enabled": vps_on, "report": access.last_report(db), "backup": access.backup_info(db),
                 "problems": access.problems(db),
                 "install": f'curl -fsS -H "Authorization: Bearer {access.token(db, "vps")}" '

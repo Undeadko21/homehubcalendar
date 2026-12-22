@@ -68,21 +68,22 @@ local function connect(ca_file)
     return connection
 end
 
-function Network.fetch(token, ca_file, start_date)
-    local url = Data.origin .. ":443/api/widget?days=7&week=true"
-    if start_date then
-        assert(Data.offset(start_date, 0) == start_date)
-        url = url .. "&date_from=" .. start_date
+local function request(url, token, ca_file, limit, lists, body)
+    local headers = {
+        [lists and "X-Kindle-Token" or "X-Widget-Token"] = token,
+        ["Accept"] = "application/json",
+        ["Accept-Encoding"] = "identity",
+    }
+    if body then
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = tostring(#body)
     end
     local chunks, size = {}, 0
     local ok, code = http.request {
         url = url,
-        method = "GET",
-        headers = {
-            ["X-Widget-Token"] = token,
-            ["Accept"] = "application/json",
-            ["Accept-Encoding"] = "identity",
-        },
+        method = body and "POST" or "GET",
+        headers = headers,
+        source = body and require("ltn12").source.string(body),
         redirect = false,
         create = function() return connect(ca_file) end,
         sink = function(chunk, err)
@@ -93,7 +94,7 @@ function Network.fetch(token, ca_file, start_date)
                 return 1
             end
             size = size + #chunk
-            if size > MAX_BYTES then
+            if size > limit then
                 return nil, "response too large"
             end
             chunks[#chunks + 1] = chunk
@@ -104,12 +105,32 @@ function Network.fetch(token, ca_file, start_date)
         return nil, "Не удалось связаться с календарём."
     end
     if code == 401 or code == 403 then
+        if lists then return nil, "Доступ к спискам отклонён. Подключите их заново.", code end
         return nil, "Сервер не принял код. Проверьте доступ виджетов и подключитесь заново."
     end
     if code ~= 200 then
-        return nil, "Сервер не смог отдать расписание."
+        if not lists then return nil, "Сервер не смог отдать расписание." end
+        if code == 404 then return nil, "Список или пункт не найден. Обновите списки.", code end
+        if code == 422 then return nil, "Проверьте текст пункта.", code end
+        return nil, "Сервер не смог обновить списки.", code
     end
     return table.concat(chunks)
+end
+
+function Network.fetch(token, ca_file, start_date, days)
+    local month = days == 42
+    local url = Data.origin .. ":443/api/widget?" .. (month and "days=42&week=true&kindle=true" or "days=7&week=true")
+    if start_date then
+        assert(Data.offset(start_date, 0) == start_date)
+        url = url .. "&date_from=" .. start_date
+    end
+    return request(url, token, ca_file, month and 4 * MAX_BYTES or MAX_BYTES)
+end
+
+function Network.lists(token, ca_file, action)
+    assert(#token == 36 and token:match("^kl1%.[%w_%-]+$"))
+    local body = action and require("json").encode(action)
+    return request(Data.origin .. ":443/api/kindle/lists", token, ca_file, 4 * MAX_BYTES, true, body)
 end
 
 return Network
