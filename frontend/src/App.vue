@@ -172,7 +172,7 @@
 <script setup>
 import Ico from './components/Ico.vue'
 import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { androidApp, state, loadConfig, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
+import { androidApp, state, loadConfig, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, openQuickEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
 import { api, net } from './lib/api'
 import { haptic } from './lib/haptic'
 import { addDays, startOfWeek, relativeDayName, cap } from './lib/dates'
@@ -439,6 +439,9 @@ watch(mainEl, (el) => {
   if (el && !el.__swipe) { el.__swipe = true; attachDaySwipe(el, { enabled: () => !state.kiosk && SWIPE_VIEWS.includes(state.view), go: shift }) }
 }, { immediate: true, flush: 'post' })
 onMounted(async () => {
+  if (navigator.userAgent.includes('HomeHubApp/') && navigator.userAgent.includes('(Mac)')) {
+    window.homeHubQuickEvent = openQuickEvent
+  }
   window.addEventListener('scroll', onScrollBar, { passive: true })
   detachKeys = attachHotkeys({
     enabled: () => !state.kiosk && !state.needLogin,
@@ -487,6 +490,7 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
+  if (window.homeHubQuickEvent === openQuickEvent) delete window.homeHubQuickEvent
   timers.forEach(clearInterval); ro?.disconnect()
   window.removeEventListener('scroll', onScrollBar)
   detachKeys?.()

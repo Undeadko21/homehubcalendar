@@ -21,6 +21,9 @@ enum Notifier {
 
     @MainActor static func resetConnection() {
         let defaults = UserDefaults.standard
+        #if os(macOS)
+        EventReminderStore.shared.reset()
+        #endif
         defaults.set(UUID().uuidString, forKey: scopeKey)
         defaults.removeObject(forKey: "hh.shownAlerts")
         guard available else { return }
@@ -42,6 +45,9 @@ enum Notifier {
     @MainActor static func schedule(_ snap: Snapshot, enabled: Bool, tripPeople: Set<String>, lead: Int) {
         guard available else { return }
         let center = UNUserNotificationCenter.current()
+        #if os(macOS)
+        EventReminderStore.shared.reconcile(snap.events, enabled: enabled, reminders: snap.reminders, people: tripPeople)
+        #endif
         let reminders = snap.reminders
         let scope = UserDefaults.standard.string(forKey: scopeKey)
         let previous = queue

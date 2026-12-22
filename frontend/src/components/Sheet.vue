@@ -64,7 +64,8 @@ watch(() => props.open, async (v) => {
     const r = el.getBoundingClientRect()
     origin.value = { transformOrigin: `${Math.round(last.x - r.left)}px ${Math.round(last.y - r.top)}px`, animationName: 'grow' }
   }
-  el.focus({ preventScroll: true })
+  const target = el.querySelector('[data-initial-focus="true"]') || el
+  target.focus({ preventScroll: true })
 })
 </script>
 

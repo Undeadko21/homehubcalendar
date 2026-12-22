@@ -24,12 +24,19 @@ extension Notification.Name {
     static let widgetResize = Notification.Name("hh.widget.resize")
 }
 
+private enum WidgetPeriod: String, CaseIterable {
+    case day = "День", week = "7 дней", month = "Месяц"
+}
+
 struct DesktopWidgetView: View {
     /// Тесты рисуют виджет в картинку (ImageRenderer): окно-обёртка NSViewRepresentable там не рисуется, поэтому её отключают.
     static var rendering = false
     @ObservedObject var model: AppModel
     @AppStorage("widget.scale") private var scale = 1.0
     @AppStorage("widget.opacity") private var opacity = 0.85
+    @AppStorage("widget.period") private var period = WidgetPeriod.day
+    @AppStorage("widget.free") private var free = false
+    @State private var selected: Date?
     @AppStorage("widget.details") private var details = true
     @Environment(\.openWindow) private var openWindow
 
@@ -39,23 +46,6 @@ struct DesktopWidgetView: View {
         let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU"); f.dateFormat = "EEEE, d MMMM"
         let s = f.string(from: model.now)
         return s.prefix(1).uppercased() + s.dropFirst()
-    }
-
-    /// События выбранных людей на день: сначала весь день, затем по времени; закончившиеся сегодня не показываем.
-    private func items(on day: Date) -> [(e: Event, start: Date?, end: Date?)] {
-        let cal = Calendar.current
-        let pick = model.menuPeople
-        let all = model.visibleEvents.filter { pick.isEmpty || !pick.isDisjoint(with: $0.people) }
-        let out: [(e: Event, start: Date?, end: Date?)] = all.compactMap { e in
-            guard let s = DateParse.parse(e.start), cal.isDate(s, inSameDayAs: day) else { return nil }
-            let en = DateParse.parse(e.end)
-            if !e.allDay, cal.isDateInToday(day), let en, max(s, en) < model.now { return nil }
-            return (e, e.allDay ? nil : s, e.allDay ? nil : en)
-        }
-        return out.sorted { l, r in
-            if (l.start == nil) != (r.start == nil) { return l.start == nil }
-            return (l.start ?? .distantPast) < (r.start ?? .distantPast)
-        }
     }
 
     var body: some View {
@@ -78,6 +68,8 @@ struct DesktopWidgetView: View {
                     Text("Подключите календарь в настройках")
                         .font(.system(size: 13 * scale)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                     Spacer()
+                } else if period != .day {
+                    overview(height: geo.size.height, compact: compact, wide: twoCols)
                 } else if twoCols {
                     HStack(alignment: .top, spacing: 12) {
                         column(today, height: geo.size.height, compact: compact, wide: true)
@@ -85,7 +77,7 @@ struct DesktopWidgetView: View {
                     }
                 } else {
                     // Узкий виджет: сегодня, а если день закончился — завтра.
-                    let day = items(on: today).isEmpty ? tomorrow : today
+                    let day = !free && covered(today) && items(on: today).isEmpty && covered(tomorrow) ? tomorrow : today
                     column(day, height: geo.size.height, compact: compact, wide: geo.size.width > 260)
                 }
             }
@@ -102,6 +94,21 @@ struct DesktopWidgetView: View {
         .onTapGesture(count: 2) { NSApp.activate(ignoringOtherApps: true); openWindow(id: "main") }
         .contextMenu {
             Button("Обновить") { Task { await model.refresh() } }
+            Picker("Период", selection: $period) {
+                ForEach(WidgetPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Toggle("Свободно от 30 мин · 08–22", isOn: $free)
+            Menu("Прозрачность фона") {
+                ForEach([0, 15, 35, 60, 100], id: \.self) { percent in
+                    Button {
+                        opacity = 1 - Double(percent) / 100
+                    } label: {
+                        if abs(opacity - (1 - Double(percent) / 100)) < 0.001 {
+                            Label("\(percent)%", systemImage: "checkmark")
+                        } else { Text("\(percent)%") }
+                    }
+                }
+            }
             Menu("Размер") {
                 ForEach(WidgetSize.allCases) { s in
                     Button(s.title) { NotificationCenter.default.post(name: .widgetResize, object: s) }
@@ -116,6 +123,94 @@ struct DesktopWidgetView: View {
         }
     }
 
+    private func covered(_ day: Date) -> Bool {
+        model.snapshot?.covers(day) == true
+    }
+
+    private func items(on day: Date) -> [AgendaItem] {
+        let calendar = Calendar.current
+        guard let interval = calendar.dateInterval(of: .day, for: day) else { return [] }
+        return (Agenda.byDay(model.visibleEvents, in: interval, people: model.menuPeople)[interval.start] ?? [])
+            .filter { $0.event.allDay || $0.end > model.now || interval.start > model.now }
+    }
+
+    private func overview(height: CGFloat, compact: Bool, wide: Bool) -> some View {
+        let cal = Calendar.current
+        let month = period == .month
+        let dates = WidgetSchedule.dates(now: model.now, month: month)
+        let days = dates.compactMap { $0 }
+        let current = cal.startOfDay(for: model.now)
+        let focus = selected.flatMap { days.contains($0) && (covered($0) || !items(on: $0).isEmpty) ? $0 : nil } ?? current
+        let end = cal.date(byAdding: .day, value: 1, to: days.last ?? current) ?? current
+        let range = DateInterval(start: days.first ?? current, end: end)
+        let grouped = Agenda.byDay(model.visibleEvents, in: range, people: model.menuPeople)
+        let rows = (dates.count + 6) / 7
+        let gridHeight = month ? min(height - (compact ? 18 : 58), CGFloat(rows) * 29 + 16) : 42
+        let labels = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"]
+        let first = month ? 0 : (cal.component(.weekday, from: current) + 5) % 7
+        let cellHeight = (gridHeight - 14) / CGFloat(rows)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 1), count: 7)
+        let grid = LazyVGrid(columns: columns, spacing: 0) {
+            ForEach(0..<7, id: \.self) { i in
+                Text(labels[(first + i) % 7]).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            ForEach(dates.indices, id: \.self) { i in
+                if let day = dates[i] {
+                    dateCell(day, focus: focus, count: grouped[day]?.count ?? 0, height: cellHeight)
+                } else { Color.clear.frame(height: 1) }
+            }
+        }
+        let remaining = height - (compact ? 16 : 54) - gridHeight
+        return Group {
+            if wide {
+                HStack(alignment: .top, spacing: 12) {
+                    grid
+                    column(focus, height: height, compact: compact, wide: true)
+                }
+            } else {
+                grid
+                if remaining > 62 {
+                    column(focus, height: remaining, compact: true, wide: false)
+                } else if remaining > 18 {
+                    summary(focus)
+                }
+            }
+        }
+    }
+
+    private func dateCell(_ day: Date, focus: Date, count: Int, height: CGFloat) -> some View {
+        let available = count > 0 || covered(day)
+        let active = day == focus && available
+        let size = max(8, min(14 * scale, height - 4))
+        let font = Font.system(size: size, weight: count > 0 ? .bold : .regular)
+        let color = active ? Color.accentColor : Color.clear
+        let tip = available ? "Событий: \(count)" : "Нет данных"
+        return Button { selected = day } label: {
+            Text(dayNumber(day)).font(font)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 5).fill(color))
+        }
+        .buttonStyle(.plain)
+        .disabled(!available)
+        .opacity(available ? 1 : 0.35)
+        .help(tip)
+    }
+
+    private func summary(_ day: Date) -> some View {
+        let list = items(on: day)
+        let slot = WidgetSchedule.gaps(list, on: day, now: model.now).first
+        let next = free ? (slot.map { slotLabel($0) } ?? "Нет окон") : (list.first?.event.title ?? "Событий нет")
+        return Text(covered(day) ? dayNumber(day) + " · " + next : (!free && !list.isEmpty ? "Частично · " + next : "Нет данных"))
+            .font(.caption).lineLimit(1)
+    }
+
+    private func slotLabel(_ slot: DateInterval) -> String {
+        let style = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute().locale(Locale(identifier: "ru_RU"))
+        return slot.start.formatted(style) + "–" + slot.end.formatted(style)
+    }
+
     /// Колонка дня: заголовок («СЕГОДНЯ» + число) и плашки событий.
     private func column(_ day: Date, height: CGFloat, compact: Bool, wide: Bool) -> some View {
         let list = items(on: day)
@@ -126,12 +221,26 @@ struct DesktopWidgetView: View {
                 Text(columnTitle(day, today: model.now)).font(.system(size: 10.5 * scale, weight: .bold)).foregroundStyle(.secondary)
                 Text(dayNumber(day)).font(.system(size: 20 * scale, weight: .semibold, design: .rounded))
                     .foregroundStyle(Calendar.current.isDateInToday(day) ? Color.red : Color.primary)
+                if !covered(day) && !list.isEmpty { Text("Частично").font(.caption2) }
             }
-            if list.isEmpty {
+            if !covered(day) && (free || list.isEmpty) {
+                Text(list.isEmpty ? "Нет данных" : "Нет данных за полный день").font(.caption).foregroundStyle(.secondary)
+            } else if free {
+                let gaps = WidgetSchedule.gaps(list, on: day, now: model.now)
+                if gaps.isEmpty {
+                    Text("Нет окон от 30 мин").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("СВОБОДНО").font(.caption2.bold()).foregroundStyle(.secondary)
+                    ForEach(gaps.prefix(room), id: \.start) { gap in
+                        Text(slotLabel(gap)).font(.system(size: 13 * scale, weight: .medium)).monospacedDigit()
+                    }
+                    if gaps.count > room { Text("ещё \(gaps.count - room)").font(.caption) }
+                }
+            } else if list.isEmpty {
                 Text("Событий нет").font(.system(size: 12 * scale)).foregroundStyle(.secondary).padding(.top, 2)
             } else {
                 ForEach(Array(list.prefix(room).enumerated()), id: \.offset) { _, it in
-                    chip(it.e, start: it.start, end: it.end, wide: wide)
+                    chip(it.event, start: it.event.allDay ? nil : it.start, end: it.end, wide: wide)
                 }
                 if list.count > room {
                     Text("ещё \(list.count - room)").font(.system(size: 11 * scale)).foregroundStyle(.secondary)

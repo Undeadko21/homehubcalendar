@@ -42,8 +42,33 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastUpdate: Date?
     @Published private(set) var error: String?
     @Published private(set) var now = Date()
-    @Published private(set) var webOK = false
+    @Published private(set) var webOK = false {
+        didSet {
+            #if os(macOS)
+            if !webOK { quickEvent = nil }
+            #endif
+        }
+    }
     @Published var reloadToken = 0
+
+    #if os(macOS)
+    struct QuickEventRequest: Identifiable {
+        let id = UUID()
+        let date: Date
+    }
+
+    @Published var quickEvent: QuickEventRequest?
+    @Published var quickEventError: String?
+
+    func requestQuickEvent(on date: Date) {
+        guard configured, webOK, webBase != nil else {
+            quickEventError = "Для создания события подключитесь к серверу календаря."
+            return
+        }
+        quickEventError = nil
+        quickEvent = QuickEventRequest(date: date)
+    }
+    #endif
 
     private var failures = 0
     private var busy = false

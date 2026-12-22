@@ -4,6 +4,7 @@ import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        QuickHotKey.shared.register()
         if Notifier.available {
             UNUserNotificationCenter.current().delegate = self
             if UserDefaults.standard.object(forKey: "notify") as? Bool ?? true { Notifier.requestAuthorization() }

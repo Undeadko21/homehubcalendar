@@ -16,6 +16,11 @@ struct MenuLabel: View {
                 Text(model.menuTitle)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .homeHubQuickEvent)) { _ in
+            model.requestQuickEvent(on: Date())
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
         .task { await Updater.shared.loop(model) }
         .task {
             // Виджет на рабочем столе открывается при запуске, если он был включён.
@@ -33,12 +38,8 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !model.configured {
                 Text("Календарь не подключён").foregroundStyle(.secondary)
-            } else if model.upcoming.isEmpty {
-                Text("Ближайших событий нет").foregroundStyle(.secondary)
             } else {
-                ForEach(model.upcoming.prefix(6)) { item in
-                    ItemRow(item: item, model: model)
-                }
+                MenuScheduleView(model: model)
             }
             if case .available(let info) = updater.state {
                 Button("Обновить приложение до сборки \(info.build)") { Task { await updater.install(info) } }
@@ -47,12 +48,14 @@ struct MenuView: View {
             }
             Divider()
             HStack {
-                Button("Открыть календарь") { show("main") }
+                Button("Календарь") { show("main") }
                 Button("Настройки…") { show("settings") }.keyboardShortcut(",")
                 Button("Виджет") { UserDefaults.standard.set(true, forKey: "widget.on"); openWindow(id: "widget") }
                 Spacer()
-                Button("Обновить") { Task { await model.refresh(); model.reloadToken += 1 } }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Обновить").help("Обновить расписание").keyboardShortcut("r")
             }
+            .controlSize(.small)
             HStack {
                 Text(model.statusText).font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -60,7 +63,7 @@ struct MenuView: View {
             }
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: 404)
     }
 
     private func show(_ id: String) {
@@ -105,7 +108,12 @@ struct MainView: View {
             if !model.configured {
                 ConnectView(model: model)
             } else if model.webOK, let url = model.webBase {
-                WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars) { [revision = model.revision] keys in
+                WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars,
+                        quickEvent: model.quickEvent, onQuickResult: { id, error in
+                    guard model.quickEvent?.id == id else { return }
+                    model.quickEvent = nil
+                    model.quickEventError = error
+                }) { [revision = model.revision] keys in
                     guard model.revision == revision else { return }
                     if model.hiddenCalendars != keys { model.hiddenCalendars = keys }
                 }.id(model.revision)
@@ -114,6 +122,12 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 460, minHeight: 560)
+        .alert("Добавить фразой", isPresented: Binding(
+            get: { model.quickEventError != nil },
+            set: { if !$0 { model.quickEventError = nil } }
+        )) {
+            Button("Закрыть", role: .cancel) {}
+        } message: { Text(model.quickEventError ?? "") }
     }
 }
 
@@ -194,6 +208,7 @@ struct SettingsView: View {
 struct SettingsForm: View {
     @ObservedObject var model: AppModel
     let compact: Bool
+    @ObservedObject private var hotKey = QuickHotKey.shared
     @State private var login = (SMAppService.mainApp.status == .enabled)
     @ObservedObject private var updater = Updater.shared
     @Environment(\.openWindow) private var openWindow
@@ -227,6 +242,13 @@ struct SettingsForm: View {
                             Toggle(label(p), isOn: binding(for: p.id, in: \.menuPeople))
                         }
                         Text("Если никого не выбрано, показываются события всех.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Быстрый ввод") {
+                    Toggle("⌥⌘N — добавить событие фразой из любого приложения", isOn: $hotKey.enabled)
+                    if hotKey.unavailable {
+                        Text("Сочетание занято или недоступно. Используйте кнопку в строке меню.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Section("Уведомления") {
