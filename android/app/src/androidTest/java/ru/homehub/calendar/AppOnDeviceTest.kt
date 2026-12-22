@@ -106,4 +106,49 @@ class AppOnDeviceTest {
         assertEquals("legacy", visible.getJSONObject(1).getString("title"))
         assertEquals(3, visibleEvents(events, null).length())
     }
+
+    @Test fun liveOnlyDuringVisibleEvents() {
+        val events = JSONArray("""[
+          {"id":"a","start":"2026-01-01T10:00:00+05:00","end":"2026-01-01T11:00:00+05:00","calendars":["a","b"]},
+          {"id":"b","start":"2026-01-01T10:00:00+05:00","end":"2026-01-01T11:00:00+05:00","absent":{}}
+        ]""")
+        val t = java.time.Instant.parse("2026-01-01T05:00:00Z").toEpochMilli()
+        assertTrue(LiveUpdates.current(events, t-1, emptySet()).isEmpty())
+        assertEquals("a", LiveUpdates.current(events, t, setOf("a")).single().id)
+        assertTrue(LiveUpdates.current(events, t, setOf("a","b")).isEmpty())
+        assertTrue(LiveUpdates.current(events, t + 3600000, emptySet()).isEmpty())
+    }
+
+    @Test fun demoTimerHasTimeoutAndStop() {
+        val e = LiveUpdates.demo()
+        assertTrue(LiveUpdates.start(ctx, e))
+        try {
+            val n = waitForLive()
+            assertEquals(e.end, n.`when`)
+            assertTrue(n.timeoutAfter in 1L..120000L)
+            assertTrue(n.actions.any { it.title == "Остановить" })
+            assertEquals("Таймер события", n.extras.getString(android.app.Notification.EXTRA_TITLE))
+        } finally { LiveUpdates.stop(ctx) }
+    }
+
+    private fun waitForLive(): android.app.Notification {
+        repeat(30) {
+            nm.activeNotifications.firstOrNull { it.notification.channelId == LiveUpdates.CHANNEL }?.let { return it.notification }
+            Thread.sleep(150)
+        }
+        error("Нет уведомления таймера")
+    }
+
+    @Test fun purchaseQueueDoesNotCrossCloudKeys() {
+        val prefs = Prefs(ctx)
+        val old = prefs.cloudKey
+        try {
+            prefs.cloudKey = "demo-one"
+            val first = Outbox.file(ctx)
+            prefs.cloudKey = "demo-two"
+            assertTrue(first != Outbox.file(ctx))
+            prefs.cloudKey = "demo-one"
+            assertEquals(first, Outbox.file(ctx))
+        } finally { prefs.cloudKey = old }
+    }
 }

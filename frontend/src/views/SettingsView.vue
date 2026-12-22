@@ -198,6 +198,12 @@
     <template v-if="inApp">
       <h3 class="group-title">На этом телефоне</h3>
       <RemindersSettings />
+      <div v-if="canLive" class="group">
+        <button class="row" @click="bridge('openLiveUpdates')">
+          <span class="lbl">Живые уведомления<small class="muted block">Таймер события и проверка Magic Capsule</small></span>
+          <span aria-hidden="true">›</span>
+        </button>
+      </div>
     </template>
     <h3 class="group-title">Перед встречами</h3>
     <EventReminders />
@@ -667,6 +673,7 @@ const origin = location.origin
 const copyText = copyToClipboard
 const macInfo = ref(null)
 fetch('/api/app-mac').then((r) => r.json()).then((v) => (macInfo.value = v)).catch(() => (macInfo.value = { available: false }))
+const canLive = inApp && !!window.HomeHubApp.openLiveUpdates
 const canUpdate = inApp && !!window.HomeHubApp.updateApp  // в приложении 1.6+
 const hasUpdate = computed(() => canUpdate && appInfo.value?.available && Number(appInfo.value.versionCode) > Number(bridge('versionCode', 0)))
 function updateApp() { try { window.HomeHubApp.updateApp() } catch {} }

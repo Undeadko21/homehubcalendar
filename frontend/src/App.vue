@@ -119,13 +119,24 @@
 
       <!-- Нижние вкладки (телефон) -->
       <nav v-if="!state.kiosk" class="tabbar" aria-label="Разделы">
-        <button :class="{ on: state.view === 'today' }" @click="setView('today')"><IconToday :day="new Date().getDate()" /><span>Сегодня</span></button>
+        <button :class="{ on: state.view === 'today' }" @click="androidApp && (state.cursor = new Date()); setView('today')"><IconToday :day="new Date().getDate()" /><span>Сегодня</span></button>
         <button :class="{ on: isCalTab }" @click="setView(state.calView)"><IconCal /><span>Календарь</span></button>
-        <button :class="{ on: state.view === 'free' }" @click="setView('free')"><IconFree /><span>Свободно</span></button>
+        <button v-if="!androidApp" :class="{ on: state.view === 'free' }" @click="setView('free')"><IconFree /><span>Свободно</span></button>
         <button :class="{ on: state.view === 'lists' }" @click="setView('lists')"><IconList /><span>Списки</span></button>
-        <button :class="{ on: state.peopleSheet }" @click="state.peopleSheet = true"><IconPeople /><span>Люди</span></button>
-        <button :class="{ on: state.view === 'settings' }" @click="setView('settings')"><IconGear /><span>Настройки</span><i v-if="unseenNews" class="news-dot" aria-label="Есть новое"></i></button>
+        <button v-if="!androidApp" :class="{ on: state.peopleSheet }" @click="state.peopleSheet = true"><IconPeople /><span>Люди</span></button>
+        <button v-if="!androidApp" :class="{ on: state.view === 'settings' }" @click="setView('settings')"><IconGear /><span>Настройки</span><i v-if="unseenNews" class="news-dot" aria-label="Есть новое"></i></button>
+        <button v-if="androidApp" :class="{ on: more || state.peopleSheet || ['settings', 'free'].includes(state.view) }" @click="more = true">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle v-for="x in [5, 12, 19]" :key="x" :cx="x" cy="12" r="1.8" fill="currentColor" /></svg>
+          <span>Ещё</span><i v-if="unseenNews" class="news-dot" aria-label="Есть новое"></i>
+        </button>
       </nav>
+      <Sheet v-if="androidApp" :open="more" label="Ещё" title="Ещё" @close="more = false">
+        <div class="group more-links">
+          <button class="row" @click="more = false; setView('free')"><IconFree />Свободно</button>
+          <button class="row" @click="more = false; state.peopleSheet = true"><IconPeople />Люди</button>
+          <button class="row" @click="more = false; setView('settings')"><IconGear />Настройки</button>
+        </div>
+      </Sheet>
 
       <Sheet :open="state.peopleSheet" title="Чьи события показывать" @close="state.peopleSheet = false">
         <PeopleList />
@@ -161,7 +172,7 @@
 <script setup>
 import Ico from './components/Ico.vue'
 import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { state, loadConfig, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
+import { androidApp, state, loadConfig, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
 import { api, net } from './lib/api'
 import { haptic } from './lib/haptic'
 import { addDays, startOfWeek, relativeDayName, cap } from './lib/dates'
@@ -235,6 +246,7 @@ const IconToday = (props) => h('svg', { viewBox: '0 0 24 24', class: 'ico', 'ari
 ])
 
 // Высота шапки — для «липких» заголовков дней в списке.
+const more = ref(false)
 const toolbarEl = ref(null)
 let ro
 watch(toolbarEl, (el) => {
@@ -444,6 +456,17 @@ onMounted(async () => {
   if (!screen.narrow) (window.requestIdleCallback || ((f) => setTimeout(f, 2500)))(() => loadCalendar().catch(() => {}))
   setTimeout(() => { try { sessionStorage.removeItem('homecal.chunkReload') } catch { /* ок */ } }, 15000)
   await loadConfig()
+  const shortcut = androidApp && new URLSearchParams(location.search).get('shortcut')
+  if (shortcut && !state.needLogin) {
+    history.replaceState(history.state, '', location.pathname)
+    if (shortcut === 'new') addFromToolbar()
+    if (shortcut === 'tomorrow') {
+      const tomorrow = new Date()
+      tomorrow.setDate(tomorrow.getDate() + 1)
+      state.cursor = tomorrow
+      setView('today')
+    }
+  }
   await refreshStatus()
   connectLive()
   // Приложение Android называет себя серверу (код в облаке и модель) — для страницы «Устройства».
@@ -570,6 +593,9 @@ onUnmounted(() => {
 }
 .problem strong { color: var(--red); font-size: 14px; }
 .tabbar { display: none; }
+.more-links { margin: 12px; }
+.more-links button { gap: 14px; min-height: 52px; }
+.more-links :deep(.ico) { color: var(--tint); }
 
 /* --- телефон и узкие окна --- */
 @media (max-width: 899px) {

@@ -48,6 +48,7 @@ def build(events: EventService, db: Database, tz: ZoneInfo, now: datetime | None
                                     unusual=unusual.mondays(events, now.date(), HORIZON_DAYS, tz, list(people.values()))),
         # --- для офлайн-экрана и команд с телефона (этап 2) ---
         "people": [{k: p.get(k) for k in ("id", "name", "color", "emoji", "needs_escort", "keywords")} for p in people.values()],
+        "calendars": [{"key": c["key"], "name": c["name"]} for c in db.list_calendars() if not c["hidden"]],
         "events": [_compact(e) for e in shown],
         "lists": db.lists(),
         "applied": ops.applied_ids(db)[-300:],

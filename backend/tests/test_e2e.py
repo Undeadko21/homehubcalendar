@@ -112,6 +112,60 @@ def _wait_for_title(cal, title):
         time.sleep(0.1)
 
 
+@pytest.mark.parametrize("width,theme", [(320, "dark"), (412, "light")])
+def test_android_today(page, stack, width, theme):
+    from playwright.sync_api import expect
+
+    with page.context.browser.new_context(
+        viewport={"width": width, "height": 780}, is_mobile=True, has_touch=True, color_scheme=theme, service_workers="block",
+        timezone_id="Asia/Yekaterinburg", user_agent="Mozilla/5.0 (Android) HomeHubApp/2.14.0",
+    ) as phone:
+        phone.add_init_script("""
+          localStorage.setItem('homecal.prefs', JSON.stringify({ onboarded: true }))
+          window.HomeHubApp = { openLiveUpdates: () => { window.timerOpened = true },
+                                getHiddenCalendars: () => '["b"]' }
+        """)
+        client = phone.new_page()
+        def visit(time):
+            client.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + f"T{time}:00+05:00"))
+            client.goto(stack["url"])
+        day = datetime.fromisoformat(stack["event_day"])
+        def events(route):
+            def event(title, start, end, calendar="a", offset=0):
+                d = (day + timedelta(days=offset)).date().isoformat()
+                return {"id": title, "title": title, "all_day": False, "people": ["anna"], "calendars": [calendar],
+                        "start": f"{d}T{start}:00+05:00", "end": f"{d}T{end}:00+05:00"}
+            route.fulfill(json=[event("Йога", "10:00", "11:00"), event("Урок", "10:30", "11:00"),
+                                event("Обед", "11:00", "11:15"), event("Скрыто", "10:45", "11:00", "b"),
+                                event("Школа", "08:00", "09:00", offset=1), event("Скрыто", "07:00", "08:00", "b", 1)])
+        client.route("**/api/events?*", events)
+        visit("08:00")
+        expect(client.locator(".overlaps summary")).to_contain_text("· 1")
+        client.locator(".overlaps summary").click()
+        expect(client.locator(".pair")).to_contain_text("10:30–11:00")
+        expect(client.locator(".evening")).to_have_count(0)
+        expect(client.locator(".tabbar button")).to_have_count(4)
+        expect(client.locator(".dates button")).to_have_count(7)
+        expect(client.locator(".nn")).to_contain_text("Йога")
+        expect(client.locator(".day-list")).to_contain_text("Йога")
+        assert client.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        visit("10:30")
+        client.locator(".day-list .timer").first.click()
+        assert client.evaluate("window.timerOpened")
+        visit("11:30")
+        expect(client.locator(".day-list")).not_to_contain_text("Йога")
+        client.locator(".history").click()
+        expect(client.locator(".day-list")).to_contain_text("Йога")
+        visit("19:30")
+        expect(client.locator(".evening summary")).to_contain_text("08:00 · Школа")
+        expect(client.locator(".evening")).not_to_contain_text("Скрыто")
+        expect(client.locator(".overlaps")).to_have_count(0)
+        client.locator(".day-switch").get_by_role("button", name="Сетка").click()
+        expect(client.locator(".dg")).to_be_visible()
+        client.reload()
+        expect(client.locator(".dg")).to_be_visible()
+
+
 def test_create_event_warns_about_conflict_and_writes_to_caldav(page, stack):
     _open_new(page)
     assert not page.locator("#ee-ed").is_visible()
@@ -415,7 +469,11 @@ def test_calendar_visibility_is_local_to_device(page, stack, device):
 
         client.goto(url)
         expect(yoga().first).to_be_visible()
-        tab.click()
+        if device == "Android":
+            client.locator(".tabbar").get_by_role("button", name="Ещё").click()
+            client.get_by_role("dialog", name="Ещё").get_by_role("button", name="Настройки").click()
+        else:
+            tab.click()
         client.get_by_label("Разделы настроек").get_by_text("Календари", exact=True).click()
         toggle.uncheck()
         if device != "iPhone":
@@ -427,7 +485,11 @@ def test_calendar_visibility_is_local_to_device(page, stack, device):
         page.reload()
         expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
 
-        tab.click()
+        if device == "Android":
+            client.locator(".tabbar").get_by_role("button", name="Ещё").click()
+            client.get_by_role("dialog", name="Ещё").get_by_role("button", name="Настройки").click()
+        else:
+            tab.click()
         expect(toggle).not_to_be_checked()
         toggle.check()
         if device != "iPhone":

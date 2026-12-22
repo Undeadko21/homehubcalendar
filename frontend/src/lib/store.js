@@ -31,6 +31,7 @@ function forgetCached() {
 // Старые Android-клиенты добавляют только версию без имени платформы.
 const app = /HomeHubApp\/\S+(?: \((iPhone|Mac)\))?$/.exec(globalThis.navigator?.userAgent || '')
 export const calendarDevice = app ? (app[1] || 'Android') : ''
+export const androidApp = calendarDevice === 'Android'
 const calendarKey = `homecal.${calendarDevice.toLowerCase()}.hiddenCalendars`
 function readDeviceCalendars() {
   if (calendarDevice !== 'Android') return globalThis.window?.HomeHubIPhoneHiddenCalendars
@@ -48,7 +49,7 @@ export const state = reactive({
   error: null,
   needLogin: false,
   // На телефоне приложение открывается на месяце, как Календарь на iPhone.
-  view: params.get('view') || (params.has('kiosk') ? prefs.view : (typeof matchMedia === 'function' && matchMedia('(max-width: 599px)').matches ? 'month' : prefs.view)) || 'today',
+  view: params.get('view') || (params.has('kiosk') ? prefs.view : androidApp ? 'today' : (typeof matchMedia === 'function' && matchMedia('(max-width: 599px)').matches ? 'month' : prefs.view)) || 'today',
   kiosk: params.has('kiosk'),
   cursor: new Date(), // дата, вокруг которой строится текущий вид
   hiddenPeople: prefs.hiddenPeople || [],

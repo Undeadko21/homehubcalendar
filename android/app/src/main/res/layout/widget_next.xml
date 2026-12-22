@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/next_root" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:padding="4dp" android:orientation="vertical">
+    <TextView android:id="@+id/next_time" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="13sp" android:textColor="@color/red" />
+    <TextView android:id="@+id/next_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium" android:textColor="@color/ink" android:maxLines="3" android:ellipsize="end" />
+    <Chronometer android:id="@+id/next_counter" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="@color/ink" android:textSize="15sp" />
+</LinearLayout>

@@ -18,7 +18,7 @@ class WidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, ids: IntArray) {
         val prefs = WidgetPrefs(context)
-        ids.forEach { prefs.remove(it) }
+        ids.forEach { prefs.remove(it); WidgetModes(context).remove(it) }
     }
 
     override fun onReceive(context: Context, intent: Intent) {

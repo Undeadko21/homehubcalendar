@@ -60,9 +60,12 @@ object Sync {
         return try {
             val root = JSONObject(text)
             Outbox.saveSnapshot(context, text, scope)
-            root.optJSONArray("applied")?.let { a ->
-                val changed = Outbox.dropApplied(context, (0 until a.length()).map { a.getString(it) }.toSet())
-                if (changed) Outbox.schedule(context, afterCurrent = true)
+            synchronized(Outbox) {
+                if (prefs.cacheScope != scope) return false
+                root.optJSONArray("applied")?.let { a ->
+                    val changed = Outbox.dropApplied(context, (0 until a.length()).map { a.getString(it) }.toSet())
+                    if (changed) Outbox.schedule(context, afterCurrent = true)
+                }
             }
             prefs.saveWidget(scope, root.getJSONObject("widget").toString())
             prefs.lastOk = System.currentTimeMillis()
@@ -70,6 +73,7 @@ object Sync {
             prefs.dataSource = source
             synchronized(Reminders) {
                 if (prefs.cacheScope != scope) return false
+                LiveUpdates.reconcile(context, root)
                 if (prefs.notifyEnabled) Reminders.apply(context, root.getJSONArray("reminders"))
             }
             Widgets.renderAll(context)

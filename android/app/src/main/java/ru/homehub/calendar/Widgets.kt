@@ -84,18 +84,20 @@ object Widgets {
         val wDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
         val hDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
         // Широкий виджет — две колонки (сегодня | завтра), как у Apple.
-        val cols = cfg.days >= 2 && wDp >= 250 && hDp >= 90
+        val mode = WidgetModes(context).get(id)
+        val cols = mode == WidgetMode.AGENDA && cfg.days >= 2 && wDp >= 250 && hDp >= 90
         val rv = RemoteViews(context.packageName, if (cols) R.layout.widget_cols else R.layout.widget)
         // Шапка подстраивается под размер: в низком виджете остаётся одна строка с датой, в самом низком — только события.
         val showTop = when (cfg.header) { 1 -> true; 2 -> false; else -> hDp >= 70 }
-        val twoLine = hDp >= 110
+        val twoLine = mode == WidgetMode.AGENDA && hDp >= 110
         rv.setViewVisibility(R.id.w_top, if (showTop) View.VISIBLE else View.GONE)
         rv.setViewVisibility(R.id.w_weekday, if (twoLine) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.w_weekday, SimpleDateFormat("EEEE", ru).format(now).uppercase(ru))
         // Как у Apple: «ПОНЕДЕЛЬНИК» красным и крупное число; в низком виджете — одна красная строка.
         rv.setTextViewText(
             R.id.w_date,
-            if (twoLine) SimpleDateFormat("d", ru).format(now)
+            if (mode != WidgetMode.AGENDA) mode.title
+            else if (twoLine) SimpleDateFormat("d", ru).format(now)
             else SimpleDateFormat("EEE, d MMMM", ru).format(now).uppercase(ru),
         )
         rv.setTextColor(R.id.w_date, context.getColor(if (twoLine) R.color.ink else R.color.red))
@@ -127,6 +129,8 @@ object Widgets {
         // Список событий
         val svc = Intent(context, WidgetService::class.java).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            putExtra("mode", mode.name)
+            putExtra("width", wDp)
             data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
         }
         if (cols) svc.putExtra("col", 0).apply { data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME)) }
@@ -155,6 +159,11 @@ object Widgets {
             R.id.w_empty,
             when {
                 prefs.server == null -> "Откройте приложение, чтобы подключиться к календарю"
+                mode != WidgetMode.AGENDA && prefs.widgetJson == null -> "Обновите календарь"
+                mode == WidgetMode.NEXT -> "Нет ближайших событий"
+                mode == WidgetMode.FAMILY -> "Сегодня свободно"
+                mode == WidgetMode.WEEK -> "Обновите календарь"
+                mode == WidgetMode.SHOPPING -> "Нет покупок"
                 prefs.widgetJson == null -> prefs.lastError ?: "Загружаю…"
                 else -> if (cols) "Свободно" else "Сегодня и завтра свободно"
             },
@@ -168,7 +177,11 @@ object Widgets {
         rv.setOnClickPendingIntent(R.id.w_empty, open)
         rv.setPendingIntentTemplate(
             R.id.w_list,
-            PendingIntent.getActivity(
+            if (mode == WidgetMode.SHOPPING) PendingIntent.getBroadcast(
+                context, id, Intent(context, WidgetShoppingReceiver::class.java)
+                    .putExtra("widget", id).putExtra("scope", prefs.cacheScope),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            ) else PendingIntent.getActivity(
                 context, 1, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             ),
@@ -188,5 +201,24 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         withContext(Dispatchers.IO) { Sync.run(applicationContext) }
         return Result.success()
+    }
+}
+
+/** Обновляем отсчёт на границе события, даже если сеть недоступна. */
+class WidgetBoundaryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Widgets.renderAll(applicationContext)
+        return Result.success()
+    }
+
+    companion object {
+        fun schedule(context: Context, epochMs: Long) {
+            val delay = (epochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            val request = OneTimeWorkRequestBuilder<WidgetBoundaryWorker>()
+                .setInitialDelay(delay, TimeUnit.MILLISECONDS).build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "widget-boundary-$epochMs", ExistingWorkPolicy.KEEP, request,
+            )
+        }
     }
 }
