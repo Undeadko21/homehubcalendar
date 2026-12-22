@@ -28,10 +28,17 @@ function forgetCached() {
   try { localStorage.removeItem(CFG_KEY); localStorage.removeItem(EV_KEY) } catch {}
 }
 
-const IPHONE_CALENDARS_KEY = 'homecal.iphone.hiddenCalendars'
-export const isIPhoneApp = /HomeHubApp\/\S+ \(iPhone\)/.test(globalThis.navigator?.userAgent || '')
-const deviceCalendars = globalThis.window?.HomeHubIPhoneHiddenCalendars
-const savedCalendars = Array.isArray(deviceCalendars) ? deviceCalendars : readJson(IPHONE_CALENDARS_KEY, [])
+// Старые Android-клиенты добавляют только версию без имени платформы.
+const app = /HomeHubApp\/\S+(?: \((iPhone|Mac)\))?$/.exec(globalThis.navigator?.userAgent || '')
+export const calendarDevice = app ? (app[1] || 'Android') : ''
+const calendarKey = `homecal.${calendarDevice.toLowerCase()}.hiddenCalendars`
+function readDeviceCalendars() {
+  if (calendarDevice !== 'Android') return globalThis.window?.HomeHubIPhoneHiddenCalendars
+  try { return JSON.parse(window.HomeHubApp?.getHiddenCalendars?.() ?? 'null') }
+  catch { return null }
+}
+const deviceCalendars = readDeviceCalendars()
+const savedCalendars = Array.isArray(deviceCalendars) ? deviceCalendars : readJson(calendarKey, [])
 
 const prefs = loadPrefs()
 const params = new URLSearchParams(location.search)
@@ -45,7 +52,7 @@ export const state = reactive({
   kiosk: params.has('kiosk'),
   cursor: new Date(), // дата, вокруг которой строится текущий вид
   hiddenPeople: prefs.hiddenPeople || [],
-  hiddenCalendars: isIPhoneApp && Array.isArray(savedCalendars)
+  hiddenCalendars: calendarDevice && Array.isArray(savedCalendars)
     ? savedCalendars.filter((key) => typeof key === 'string') : [],
   status: null,
   revision: 0, // увеличивается после синхронизации — виды перезагружают данные
@@ -301,22 +308,25 @@ export function calendarEventVisible(event) {
 }
 
 export function setCalendarShown(key, shown) {
-  if (!isIPhoneApp) return
+  if (!calendarDevice) return
   const hidden = new Set(state.hiddenCalendars)
   if (shown) hidden.delete(key)
   else hidden.add(key)
   const keys = [...hidden]
   state.hiddenCalendars = keys
-  writeJson(IPHONE_CALENDARS_KEY, keys)
-  saveIPhoneCalendarSelection(keys)
+  writeJson(calendarKey, keys)
+  saveDeviceCalendarSelection(keys)
 }
 
-function saveIPhoneCalendarSelection(keys) {
-  try { window.webkit?.messageHandlers?.homeHubHiddenCalendars?.postMessage(keys) } catch { /* старое приложение */ }
+function saveDeviceCalendarSelection(keys) {
+  try {
+    if (calendarDevice === 'Android') window.HomeHubApp?.setHiddenCalendars?.(JSON.stringify(keys))
+    else window.webkit?.messageHandlers?.homeHubHiddenCalendars?.postMessage(keys)
+  } catch { /* старое приложение */ }
 }
 
-if (isIPhoneApp && !Array.isArray(deviceCalendars) && state.hiddenCalendars.length) {
-  saveIPhoneCalendarSelection(state.hiddenCalendars)
+if (calendarDevice && !Array.isArray(deviceCalendars) && state.hiddenCalendars.length) {
+  saveDeviceCalendarSelection(state.hiddenCalendars)
 }
 
 export function isEventVisible(e) {

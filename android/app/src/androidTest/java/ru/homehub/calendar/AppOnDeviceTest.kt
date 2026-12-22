@@ -96,4 +96,14 @@ class AppOnDeviceTest {
         val js = ctx.assets.open("offline/app.js").bufferedReader().readText()
         assertTrue("офлайн-экран не знает «не идёт»", "absent" in js)
     }
+
+    @Test
+    fun localCalendarFilterKeepsMergedAndLegacyEvents() {
+        val events = JSONArray("""[{"calendars":["a"]},{"calendars":["a","b"]},{"title":"legacy"}]""")
+        val visible = visibleEvents(events, """["a"]""")
+        assertEquals(2, visible.length())
+        assertEquals("b", visible.getJSONObject(0).getJSONArray("calendars").getString(1))
+        assertEquals("legacy", visible.getJSONObject(1).getString("title"))
+        assertEquals(3, visibleEvents(events, null).length())
+    }
 }

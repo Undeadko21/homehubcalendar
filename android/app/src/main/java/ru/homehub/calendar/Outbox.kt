@@ -136,10 +136,14 @@ object Outbox {
     }
 
     @Synchronized
-    fun saveSnapshot(context: Context, json: String) = write(snapshotFile(context), json)
+    fun saveSnapshot(context: Context, json: String, scope: String = Prefs(context).cacheScope) {
+        write(snapshotFile(context), JSONObject(json).put("_connection", scope).toString())
+    }
 
     @Synchronized
-    fun snapshot(context: Context): String? = read(snapshotFile(context))
+    fun snapshot(context: Context): String? = read(snapshotFile(context))?.takeIf {
+        runCatching { JSONObject(it).optString("_connection") == Prefs(context).cacheScope }.getOrDefault(false)
+    }
 }
 
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

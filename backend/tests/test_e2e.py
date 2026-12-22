@@ -376,41 +376,64 @@ def test_offline_shell_and_last_data(page, stack):
     page.context.set_offline(False)
 
 
-def test_calendar_visibility_is_local_to_iphone(page, stack):
+@pytest.mark.parametrize("device", ["iPhone", "Mac", "Android"])
+def test_calendar_visibility_is_local_to_device(page, stack, device):
     from playwright.sync_api import expect
 
     url = stack["url"] + "/?view=agenda"
     # Оба клиента смотрят один сервер, но хранилища устройства независимы.
     page.goto(url)
     expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
-    user_agent = "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 HomeHubApp/1.7.3 (iPhone)"
+    user_agent = "Mozilla/5.0 HomeHubApp/1.7.3" + (f" ({device})" if device != "Android" else "")
     with page.context.browser.new_context(
         viewport={"width": 390, "height": 844}, is_mobile=True,
         timezone_id="Asia/Yekaterinburg", user_agent=user_agent,
     ) as phone:
         phone.add_init_script("localStorage.setItem('homecal.prefs', JSON.stringify({ onboarded: true }))")
-        iphone = phone.new_page()
-        iphone.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + "T08:00:00+05:00"))
+        if device == "Android":
+            phone.add_init_script("""
+              window.HomeHubApp = {
+                getHiddenCalendars: () => sessionStorage.getItem('native') ?? '[]',
+                setHiddenCalendars: keys => sessionStorage.setItem('native', keys)
+              }
+            """)
+        elif device == "Mac":
+            phone.add_init_script("""
+              window.HomeHubIPhoneHiddenCalendars = JSON.parse(sessionStorage.getItem('native') ?? '[]')
+              window.webkit = { messageHandlers: { homeHubHiddenCalendars: {
+                postMessage: keys => sessionStorage.setItem('native', JSON.stringify(keys))
+              } } }
+            """)
+        client = phone.new_page()
+        client.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + "T08:00:00+05:00"))
 
-        tab = iphone.locator(".tabbar").get_by_role("button", name="Настройки")
-        toggle = iphone.get_by_role("checkbox", name="Показывать на этом iPhone: Дом")
+        tab = client.locator(".tabbar").get_by_role("button", name="Настройки")
+        toggle = client.get_by_role("checkbox", name=f"Показывать на этом {device}: Дом")
 
         def yoga():
-            return iphone.locator(".agenda").get_by_text("Йога", exact=False)
+            return client.locator(".agenda").get_by_text("Йога", exact=False)
 
-        iphone.goto(url)
+        client.goto(url)
         expect(yoga().first).to_be_visible()
         tab.click()
-        iphone.get_by_label("Разделы настроек").get_by_text("Календари", exact=True).click()
+        client.get_by_label("Разделы настроек").get_by_text("Календари", exact=True).click()
         toggle.uncheck()
-        with iphone.expect_response(lambda response: "/api/events?" in response.url and response.ok):
-            iphone.goto(url)
-        expect(iphone.locator(".agenda .item")).to_have_count(0)
+        if device != "iPhone":
+            assert client.evaluate("JSON.parse(sessionStorage.native).length") == 1
+            client.evaluate("key => localStorage.removeItem(key)", f"homecal.{device.lower()}.hiddenCalendars")
+        with client.expect_response(lambda response: "/api/events?" in response.url and response.ok):
+            client.goto(url)
+        expect(client.locator(".agenda .item")).to_have_count(0)
         page.reload()
         expect(page.locator(".agenda").get_by_text("Йога", exact=False).first).to_be_visible()
 
         tab.click()
         expect(toggle).not_to_be_checked()
         toggle.check()
-        iphone.goto(url)
+        if device != "iPhone":
+            assert client.evaluate("JSON.parse(sessionStorage.native)") == []
+            client.evaluate("key => localStorage.setItem(key, JSON.stringify(['stale']))",
+                            f"homecal.{device.lower()}.hiddenCalendars")
+            client.evaluate("sessionStorage.removeItem('native')")
+        client.goto(url)
         expect(yoga().first).to_be_visible()

@@ -4,14 +4,14 @@ import AppIntents
 
 // Виджет «Календарь» для экрана «Домой». Настройки у каждого виджета свои (как на Android):
 // адрес сервера и/или код подключения, дни, подробности, размер текста, прозрачность фона, люди.
-// Данные виджет берёт сам: дома — /api/widget сервера, вне дома — зашифрованный снимок с Яндекс.Диска.
+// Данные виджет берёт сам: сначала VPS из кода или заданный вручную сервер, затем снимок с Яндекс.Диска.
 // (Общего хранилища с приложением нет: на бесплатном Apple ID App Groups ненадёжны.)
 
 struct CalendarIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Календарь"
     static var description = IntentDescription("Ближайшие события семьи")
 
-    @Parameter(title: "Адрес сервера", description: "Дома, например 192.168.1.50:8080")
+    @Parameter(title: "Адрес сервера", description: "Например https://homehubcalendar.ru")
     var server: String?
 
     @Parameter(title: "Код подключения", description: "Для связи вне дома (начинается с hhc1.)")
@@ -100,7 +100,16 @@ enum Loader {
             .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         var problems: [String] = []
 
-        if let b = base(c.server) {
+        let connection = Cloud.parse(c.code ?? "")
+        if let cc = connection, cc.primaryServer != nil, cc.widgetToken != nil {
+            do {
+                let plain = try await Cloud.fetchPublic(cc)
+                let snap = try Snapshot.decode(plain)
+                return fromSnapshot(snap, now: now, days: days, wanted: wanted)
+            } catch {
+                problems.append("интернет-адрес не отвечает")
+            }
+        } else if let b = connection?.primaryServer ?? base(c.server) {
             do {
                 var comps = URLComponents(url: b.appendingPathComponent("api/widget"), resolvingAgainstBaseURL: false)!
                 comps.queryItems = [URLQueryItem(name: "days", value: String(days))]
@@ -116,16 +125,7 @@ enum Loader {
                 problems.append("сервер не отвечает")
             }
         }
-        if let cc = Cloud.parse(c.code ?? "") {
-            if cc.publicURL != nil, cc.widgetToken != nil {
-                do {
-                    let plain = try await Cloud.fetchPublic(cc)
-                    let snap = try Snapshot.decode(plain)
-                    return fromSnapshot(snap, now: now, days: days, wanted: wanted)
-                } catch {
-                    problems.append("интернет-адрес не отвечает")
-                }
-            }
+        if let cc = connection {
             do {
                 let plain = try await Cloud.fetch(cc)
                 let snap = try Snapshot.decode(plain)

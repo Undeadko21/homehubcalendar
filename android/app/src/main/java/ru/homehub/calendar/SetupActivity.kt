@@ -33,11 +33,11 @@ class SetupActivity : Activity() {
         progress = findViewById(R.id.s_progress)
         found = findViewById(R.id.s_found)
         url = findViewById(R.id.s_url)
-        Prefs(this).server?.let { url.setText(it.removePrefix("http://").removePrefix("https://")) }
+        url.setText(Prefs(this).primary ?: Prefs.VPS)
 
         findViewById<View>(R.id.s_search).setOnClickListener { search() }
         findViewById<View>(R.id.s_connect).setOnClickListener { connect(url.text.toString()) }
-        if (Prefs(this).server == null) search()
+        if (Prefs(this).server == null) status.text = "Подключитесь к календарю через интернет"
     }
 
     override fun onDestroy() {
@@ -92,7 +92,7 @@ class SetupActivity : Activity() {
     }
 
     private fun save(base: String) {
-        Prefs(this).server = base
+        Prefs(this).connect(this, base)
         Widgets.refreshNow(this)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
         finish()

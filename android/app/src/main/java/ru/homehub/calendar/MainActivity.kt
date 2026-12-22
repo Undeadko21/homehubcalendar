@@ -39,6 +39,22 @@ import kotlinx.coroutines.withContext
 /** Мост для веб-интерфейса: window.HomeHubApp.* */
 class AppBridge(private val activity: MainActivity) {
     @JavascriptInterface
+    fun getHiddenCalendars(): String? = activity.filterScope?.let { scope ->
+        Prefs(activity).takeIf { it.cacheScope == scope }?.let { it.hidden ?: "[]" }
+    }
+
+    @JavascriptInterface
+    fun setHiddenCalendars(json: String): Boolean {
+        val prefs = Prefs(activity)
+        if (activity.filterScope != prefs.cacheScope || json.length > 65536) return false
+        val keys = runCatching { JSONArray(json) }.getOrNull() ?: return false
+        if ((0 until keys.length()).any { keys.get(it) !is String }) return false
+        prefs.hidden = keys.toString()
+        activity.runOnUiThread { Widgets.renderAll(activity) }
+        return true
+    }
+
+    @JavascriptInterface
     fun changeServer() = activity.runOnUiThread { activity.openSetup() }
 
     @JavascriptInterface
@@ -88,11 +104,8 @@ class AppBridge(private val activity: MainActivity) {
     fun setCloud(code: String): Boolean {
         val parsed = Cloud.parseCode(code) ?: return false
         val p = Prefs(activity)
-        p.cloudUrl = parsed.url
-        p.cloudKey = parsed.key
-        p.cloudToken = parsed.token
-        p.publicUrl = parsed.publicUrl
-        p.widgetToken = parsed.widgetToken
+        p.connect(activity, p.server ?: parsed.publicUrl, parsed)
+        activity.runOnUiThread { activity.reloadIfChanged() }
         Widgets.refreshNow(activity)
         return true
     }
@@ -105,7 +118,7 @@ class AppBridge(private val activity: MainActivity) {
 
     // ----- офлайн-экран (вне дома): данные из облачного снимка и очередь команд -----
     @JavascriptInterface
-    fun getSnapshot(): String = Outbox.snapshot(activity) ?: ""
+    fun getSnapshot(): String = Outbox.snapshot(activity)?.let { Prefs(activity).filterSnapshot(it) } ?: ""
 
     @JavascriptInterface
     fun getPending(): String = Outbox.pending(activity).toString()
@@ -179,14 +192,18 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var errorView: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var connection: String
     private var server: String? = null
     /** Адрес, который сейчас открыт в WebView: домашний или публичный. */
+    @Volatile var filterScope: String? = null
+        private set
     private var active: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        server = Prefs(this).server
+        connection = Prefs(this).cacheScope
+        server = Prefs(this).primary
         if (server == null) { openSetup(); finish(); return }
 
         web = WebView(this).apply {
@@ -224,6 +241,12 @@ class MainActivity : Activity() {
                     if (request.isForMainFrame) showError()
                 }
 
+                override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                    filterScope = if (Uri.parse(url).let { it.scheme == "https" && it.authority == "homehubcalendar.ru" }) {
+                        Prefs(this@MainActivity).cacheScope
+                    } else null
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     // После входа по PIN у виджета появляется доступ — обновим его.
                     Widgets.refreshNow(this@MainActivity)
@@ -232,7 +255,9 @@ class MainActivity : Activity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val u = request.url
                     // Внешние ссылки (карты, сайты) — в браузер; свои страницы — здесь.
-                    return if ((server != null && u.toString().startsWith(server!!)) || (active != null && u.toString().startsWith(active!!))) false
+                    return if (listOfNotNull(server, active).any { base ->
+                        Uri.parse(base).let { it.scheme == u.scheme && it.authority == u.authority }
+                    }) false
                     else { startActivity(Intent(Intent.ACTION_VIEW, u)); true }
                 }
             }
@@ -252,6 +277,7 @@ class MainActivity : Activity() {
             setBackgroundColor(getColor(R.color.bg))
             addView(web); addView(errorView); padForSystemBars()
         })
+        showOffline()
         load()
         Widgets.schedule(this)
         Reminders.schedule(this)
@@ -262,15 +288,28 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (::web.isInitialized) web.reload()
+        if (::web.isInitialized && connection == Prefs(this).cacheScope) web.reload()
     }
 
+    fun reloadIfChanged(): Boolean {
+        if (connection == Prefs(this).cacheScope || isFinishing || isDestroyed) return false
+        filterScope = null
+        scope.cancel()
+        if (::web.isInitialized) {
+            web.visibility = View.GONE
+            web.stopLoading()
+        }
+        recreate()
+        return true
+    }
+
+    private var firstResume = true
     override fun onResume() {
         super.onResume()
         continueUpdateIfNeeded()
-        val now = Prefs(this).server
-        if (now != null && now != server) { server = now; load() }
-        else if (offline) tryHome()
+        if (reloadIfChanged()) return
+        if (offline && !firstResume) tryHome()
+        firstResume = false
     }
 
     @Deprecated("Deprecated in Java")
@@ -365,14 +404,11 @@ class MainActivity : Activity() {
         web.visibility = View.VISIBLE
         val base = server!!
         scope.launch {
-            // Быстрая проверка: если дом не отвечает, не ждём долгий таймаут WebView, а сразу показываем облако.
             val ok = withContext(Dispatchers.IO) { Api.probe(base, 2500) != null }
-            // Дом не отвечает — пробуем публичный адрес (вход паролем один раз, куки сохраняются).
-            val pub = Prefs(this@MainActivity).publicUrl
-            val pubOk = !ok && pub != null && withContext(Dispatchers.IO) { Api.probe(pub, 4000) != null }
-            if (!ok && !pubOk && showOffline()) return@launch
+            if (reloadIfChanged()) return@launch
+            if (!ok && (offline || showOffline())) return@launch
             offline = false
-            active = if (pubOk) pub!! else base
+            active = base
             web.loadUrl("$active/")
         }
     }
@@ -381,8 +417,7 @@ class MainActivity : Activity() {
     private var offline = false
 
     private fun showOffline(): Boolean {
-        val prefs = Prefs(this)
-        if (prefs.cloudUrl == null || Outbox.snapshot(this) == null) return false
+        if (Outbox.snapshot(this) == null) return false
         offline = true
         errorView.visibility = View.GONE
         web.visibility = View.VISIBLE
@@ -397,7 +432,7 @@ class MainActivity : Activity() {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { Api.probe(base, 2500) != null }
             if (ok) { offline = false; load() }
-            else if (force) Toast.makeText(this@MainActivity, "Дом по-прежнему не отвечает", Toast.LENGTH_SHORT).show()
+            else if (force) Toast.makeText(this@MainActivity, "Сервер по-прежнему не отвечает", Toast.LENGTH_SHORT).show()
         }
     }
 

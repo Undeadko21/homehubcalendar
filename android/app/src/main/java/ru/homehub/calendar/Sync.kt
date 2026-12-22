@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * Единый путь обновления данных: сначала домашний сервер (быстро и всегда свежо), если не отвечает —
+ * Единый путь обновления данных: выбранный сервер (приоритет VPS), затем
  * облачный снимок. Из снимка обновляются виджет и напоминания.
  */
 object Sync {
@@ -17,33 +17,25 @@ object Sync {
         var source = "home"
         var error: String? = null
 
-        prefs.server?.let { base ->
+        val scope = prefs.cacheScope
+        val public = prefs.publicUrl?.takeIf { it == Prefs.VPS }
+        prefs.primary?.let { base ->
+            val token = if (base == public) prefs.widgetToken else null
             try {
-                json = Api.get(base, "/api/snapshot", 6000)
+                json = Api.get(base, "/api/snapshot", 6000, token)
+                source = if (base == public) "public" else "home"
             } catch (e: ApiException) {
                 error = e.message
-                // Сервер старой версии без /api/snapshot: обновляем хотя бы виджет.
                 if (e.message?.contains("404") == true) runCatching {
-                    prefs.widgetJson = Api.get(base, "/api/widget?days=2")
+                    val widget = Api.get(base, "/api/widget?days=2")
+                    if (prefs.cacheScope != scope) return false
+                    prefs.saveWidget(scope, widget)
                     prefs.lastOk = System.currentTimeMillis(); prefs.lastError = null; prefs.dataSource = "home"
                     Widgets.renderAll(context)
                     return true
                 }
             } catch (e: Exception) {
                 error = "Нет связи с календарём"
-            }
-        }
-        // Вне дома: публичный адрес сервера с токеном «только чтение» — свежие данные без облака.
-        if (json == null) {
-            val pub = prefs.publicUrl
-            val tok = prefs.widgetToken
-            if (pub != null && tok != null) {
-                try {
-                    json = Api.get(pub, "/api/snapshot", 8000, tok)
-                    source = "public"
-                } catch (e: Exception) {
-                    error = (error ?: "Нет связи с календарём") + "; интернет-адрес: " + (e.message ?: "недоступен")
-                }
             }
         }
         if (json == null) {
@@ -58,6 +50,7 @@ object Sync {
                 }
             }
         }
+        if (scope != prefs.cacheScope) return false
         val text = json
         if (text == null) {
             prefs.lastError = error ?: "Нет связи с календарём"
@@ -66,16 +59,19 @@ object Sync {
         }
         return try {
             val root = JSONObject(text)
-            Outbox.saveSnapshot(context, text)
+            Outbox.saveSnapshot(context, text, scope)
             root.optJSONArray("applied")?.let { a ->
                 val changed = Outbox.dropApplied(context, (0 until a.length()).map { a.getString(it) }.toSet())
                 if (changed) Outbox.schedule(context, afterCurrent = true)
             }
-            prefs.widgetJson = root.getJSONObject("widget").toString()
+            prefs.saveWidget(scope, root.getJSONObject("widget").toString())
             prefs.lastOk = System.currentTimeMillis()
             prefs.lastError = null
             prefs.dataSource = source
-            if (prefs.notifyEnabled) Reminders.apply(context, root.getJSONArray("reminders"))
+            synchronized(Reminders) {
+                if (prefs.cacheScope != scope) return false
+                if (prefs.notifyEnabled) Reminders.apply(context, root.getJSONArray("reminders"))
+            }
             Widgets.renderAll(context)
             true
         } catch (e: Exception) {

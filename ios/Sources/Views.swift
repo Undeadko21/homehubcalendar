@@ -40,9 +40,10 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         if model.webOK, let url = model.webBase {
-            WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars) {
-                if model.hiddenCalendars != $0 { model.hiddenCalendars = $0 }
-            }
+            WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars) { [revision = model.revision] keys in
+                guard model.revision == revision else { return }
+                if model.hiddenCalendars != keys { model.hiddenCalendars = keys }
+            }.id(model.revision)
         } else if model.configured {
             OfflineList(model: model)
         } else {
@@ -153,10 +154,10 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Подключение"), footer: Text("Дома приложение ходит на сервер, вне дома читает снимок из облака. Код подключения — в настройках календаря → Подключение → Облако.")) {
-                    TextField("Сервер дома, например http://192.168.0.10:8080", text: $model.serverURL)
+                Section(header: Text("Подключение"), footer: Text("Приоритет у адреса HomeHub из кода подключения. Без связи с сервером используется снимок из облака. Код подключения — в настройках календаря → Подключение → Облако.")) {
+                    TextField("Адрес сервера, например https://homehubcalendar.ru", text: $model.serverURL)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    TextField("Код подключения (вне дома)", text: $model.code, axis: .vertical)
+                    TextField("Код подключения", text: $model.code, axis: .vertical)
                         .lineLimit(1...3).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if !model.code.isEmpty && Cloud.parse(model.code) == nil {
                         Text("Код не распознан").font(.caption).foregroundStyle(.red)
@@ -171,8 +172,8 @@ struct SettingsSheet: View {
                 Section(header: Text("Виджет"), footer: Text("Подержите палец на виджете → «Изменить виджет» → вставьте код в поле «Код подключения», а в «Адрес сервера» — адрес календаря. У каждого виджета настройки свои.")) {
                     Button(copied == "code" ? "Код скопирован" : "Скопировать код для виджета") { copy(model.code, mark: "code") }
                         .disabled(Cloud.parse(model.code) == nil)
-                    Button(copied == "url" ? "Адрес скопирован" : "Скопировать адрес сервера") { copy(model.serverURL, mark: "url") }
-                        .disabled(model.serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button(copied == "url" ? "Адрес скопирован" : "Скопировать адрес сервера") { copy(model.webBase?.absoluteString ?? model.serverURL, mark: "url") }
+                        .disabled(model.webBase == nil)
                 }
                 if let signing = Signing.text() {
                     Section(header: Text("Подпись приложения"), footer: Text("С бесплатным Apple ID подпись живёт 7 дней. Продлить: AltStore → Refresh All или Sideloadly, когда iPhone рядом с компьютером. Приложение напомнит за день.")) {

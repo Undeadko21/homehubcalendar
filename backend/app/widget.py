@@ -77,6 +77,7 @@ def build(events: list[dict], people: dict[str, dict], tz: ZoneInfo, now: dateti
                     note = "  ".join(parts)
             items.append({
                 "id": e["id"],
+                "calendars": e.get("calendars", []),
                 "title": e["title"],
                 "time": "весь день" if e["all_day"] else f"{_hm(e['start'])}–{_hm(e['end'])}",
                 "start": e["start"],

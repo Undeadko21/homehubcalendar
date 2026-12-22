@@ -53,6 +53,10 @@ function HomeHub:addToMainMenu(menu_items)
         sorting_hint = "tools",
         sub_item_table = {
             { text = "Открыть расписание", callback = function() self:showDay() end },
+            {
+                text = "Календари на этом Kindle",
+                sub_item_table_func = function() return self:calendarMenu() end,
+            },
             { text = "Подключить календарь", callback = function() self:connectCalendar() end },
             { text = "Импортировать код с USB", callback = function() self:importConnection() end },
         },
@@ -61,6 +65,29 @@ end
 
 local function notice(text)
     UIManager:show(InfoMessage:new { text = text })
+end
+
+function HomeHub:calendarMenu()
+    local snapshot = Data.normalize(self.settings:readSetting("schedule"))
+    local hidden = self.settings:readSetting("hidden_calendars") or {}
+    local items = {}
+    for _, cal in ipairs(snapshot and snapshot.calendars or {}) do
+        local key = cal.key
+        items[#items + 1] = {
+            text = cal.name,
+            checked_func = function() return not hidden[key] end,
+            keep_menu_open = true,
+            callback = function()
+                if hidden[key] then hidden[key] = nil else hidden[key] = true end
+                self.settings:saveSetting("hidden_calendars", hidden)
+                self.settings:flush()
+            end,
+        }
+    end
+    if #items == 0 then
+        items[1] = { text = "Обновите расписание для загрузки календарей", enabled = false }
+    end
+    return items
 end
 
 function HomeHub:saveConnection(input)
@@ -73,6 +100,7 @@ function HomeHub:saveConnection(input)
     if changed then
         self.settings:delSetting("schedule")
         self.settings:delSetting("week_schedules")
+        self.settings:delSetting("hidden_calendars")
     end
     self.settings:saveSetting("widget_token", token)
     self.settings:flush()
@@ -170,7 +198,7 @@ function HomeHub:showDay(date, status)
     local start = Data.weekStart(date)
     local weeks = self.settings:readSetting("week_schedules") or {}
     local cached = token and (weeks[start] or self.settings:readSetting("schedule"))
-    cached = Data.normalize(cached)
+    cached = Data.normalize(cached, self.settings:readSetting("hidden_calendars"))
     local cache, index = Data.weekView(cached, date)
     local landscape = Screen:getWidth() > Screen:getHeight()
     local function turn(delta)
