@@ -254,7 +254,7 @@ def get_widget(days: int = 2, people: str | None = None, date_from: date | None 
     near = [c for c in countdown.upcoming(core.events, core.db, core.tz) if 0 <= c["days"] <= 90][:1]
     result = widget.build(evs, plist, core.tz, now, days, only, soon, near, start_date=date_from)
     if week:
-        result["koreader_version"] = "0.5.0"
+        result["koreader_version"] = "0.5.1"
         result["calendars"] = [{"key": c["key"], "name": c["name"]} for c in core.db.list_calendars()
                                if not c["hidden"]]
     return result

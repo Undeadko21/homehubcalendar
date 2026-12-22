@@ -113,6 +113,7 @@ function Data.normalize(payload, hidden, hidden_people)
                     title = line(item.title),
                     calendars = sources, people = people,
                     time = line(item.time),
+                    start = line(item.start), ["end"] = line(item["end"]),
                     who = line(item.who),
                     location = line(item.location),
                     note = line(item.note):gsub("→%s*", "Отвезти: "):gsub("←%s*", "Забрать: "),
@@ -180,16 +181,54 @@ function Data.isTripNote(note)
     return note:find("Отвезти:", 1, true) ~= nil or note:find("Забрать:", 1, true) ~= nil
 end
 
-function Data.today(generated, now)
+local function calendarTime(generated, now, format)
     now = now or os.time()
     if generated:sub(-1) == "Z" then
-        return os.date("!%Y-%m-%d", now)
+        return os.date("!" .. format, now)
     end
     local sign, hours, minutes = generated:match("([+-])(%d%d):(%d%d)$")
     if sign then
         local offset = (tonumber(hours) * 60 + tonumber(minutes)) * 60
-        return os.date("!%Y-%m-%d", now + (sign == "-" and -offset or offset))
+        return os.date("!" .. format, now + (sign == "-" and -offset or offset))
     end
+end
+
+function Data.today(generated, now)
+    return calendarTime(generated, now, "%Y-%m-%d")
+end
+
+function Data.clock(generated, now)
+    return calendarTime(generated or "", now, "%H:%M") or os.date("%H:%M", now or os.time())
+end
+
+-- Старые сводки содержат только часы. Не прячем неоднозначный ночной интервал.
+function Data.agenda(day, today, clock, expanded)
+    local past, current, other = {}, {}, {}
+    local instant = today .. "T" .. clock
+    for _, event in ipairs(day.events) do
+        local group = other
+        local a, b = event.time:match("^(%d%d:%d%d)–(%d%d:%d%d)$")
+        if day.date == today and a then
+            local first = (event.start or ""):match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d")
+            local last = (event["end"] or ""):match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d")
+            if not first or not last then first, last = today .. "T" .. a, today .. "T" .. b end
+            if last > first then
+                if instant >= last then group = past
+                elseif instant >= first then group = current end
+            end
+        end
+        group[#group + 1] = event
+    end
+    local rows = {}
+    local function append(group)
+        for _, event in ipairs(group) do
+            rows[#rows + 1] = { event = event, current = group == current }
+        end
+    end
+    if expanded then append(past) end
+    append(current)
+    append(other)
+    return rows, #past, #current
 end
 
 function Data.render(cache, index, status, today)

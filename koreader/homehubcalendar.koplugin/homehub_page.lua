@@ -188,18 +188,147 @@ function DayPage:onSelectDay(_, gesture)
     return true
 end
 
+local function strip()
+    return HorizontalGroup:new { align = "center", allow_mirroring = false }
+end
+
+local function box(widget, w, h)
+    return CenterContainer:new { dimen = Geom:new { w = w, h = h }, widget }
+end
+
+local function fill(w)
+    return HorizontalSpan:new { width = math.max(0, w) }
+end
+
+local function columns(left, right, width)
+    local row = strip()
+    row[1], row[2], row[3] = left, fill(width - left:getSize().w - right:getSize().w), right
+    return row
+end
+
 function DayPage:footer(width)
-    local buttons = {}
-    if self.set_mode and self.mode ~= "desk" then
-        local function tab(label, mode)
-            return { text = self.mode == mode and "· " .. label .. " ·" or label,
-                callback = function() self.set_mode(mode) end }
-        end
-        buttons[1] = { tab("День", "day"), tab("Неделя", "week"), tab("Месяц", "month"),
-            { text = "Меню", callback = self.open_menu } }
+    if self.mode == "desk" then
+        return ButtonTable:new { width = width, buttons = self.buttons, show_parent = self }
     end
-    for _, line in ipairs(self.buttons) do buttons[#buttons + 1] = line end
-    return ButtonTable:new { width = width, buttons = buttons, show_parent = self, font_size = 16 }
+    local line, x = strip(), self.margin
+    local height = scale(48)
+    self.tabs = {}
+    local function tab(label, weight, mode, action)
+        local w = math.floor(width * weight / 100)
+        local group = VerticalGroup:new { align = "center", allow_mirroring = false }
+        group[1] = TextWidget:new { text = label, max_width = w - 2, face = Font:getFace("cfont", 18), bold = true }
+        if self.mode == mode then group[2] = rule(group[1]:getSize().w, 3) end
+        line[#line + 1] = box(group, w, height)
+        x = x + w
+        self.tabs[#self.tabs + 1] = { edge = x, run = action or function() self.set_mode(mode) end }
+    end
+    tab("‹", 10, nil, function() self.turn_day(-1) end)
+    tab("День", 17, "day")
+    tab("Неделя", 23, "week")
+    tab("Месяц", 21, "month")
+    tab("Меню", 19, nil, self.open_menu)
+    tab("›", 10, nil, function() self.turn_day(1) end)
+    return VerticalGroup:new { rule(width, 2), line }
+end
+
+function DayPage:onNavTap(_, ges)
+    for _, tab in ipairs(self.tabs) do
+        if ges.pos.x < tab.edge then tab.run(); break end
+    end
+    return true
+end
+
+local function eventLine(event, w, h, factor)
+    local gap = scale(9)
+    local time_w, person_w = math.floor(w * 0.17), math.floor(w * 0.17)
+    local size = math.floor(17 * factor)
+    local clock = VerticalGroup:new { align = "left", allow_mirroring = false }
+    local a, b = event.time:match("^(%d%d:%d%d)–(%d%d:%d%d)$")
+    if event.time == "весь день" then a, b = "Весь", "день" end
+    clock[1] = headline(a or event.time, time_w, size)
+    if b then clock[2] = headline(b, time_w, size) end
+    local who = TextWidget:new { text = event.who, max_width = person_w,
+        face = Font:getFace("NotoSerif-Regular.ttf", size) }
+    local title = headline(event.title, w - time_w - who:getSize().w - 2 * gap, math.floor(21 * factor))
+    local line = strip()
+    line[1], line[2], line[3] = clock, fill(time_w + gap - clock:getSize().w), title
+    return box(columns(line, who, w), w, h)
+end
+
+function DayPage:daily(day, width, height)
+    local rows, past, active = Data.agenda(day, self.today, self.now, self.expanded)
+    self.past, self.active = past, active
+    local body = VerticalGroup:new { align = "left", allow_mirroring = false }
+    local factor = self.font_scale or 1
+    local border, pad = scale(2), scale(8)
+    local thin = rule(width, 1):getSize().h
+    local info_h = scale(35)
+    local status = self.status or (day.unavailable and "Нет данных. Меню → Обновить")
+    local label_h = active > 0 and scale(25) + border * 2 or 0
+    local room = height - info_h - label_h - (status and info_h or 0)
+    local n = math.max(1, math.min(8, math.floor(room / scale(53 * factor))))
+    local pages = math.max(1, math.ceil(#rows / n))
+    self.pages = pages
+    local page = math.min(self.page_number or 1, pages)
+    self.page_number = page
+    local top = (page - 1) * n + 1
+    local last = math.min(#rows, top + n - 1)
+    local h = math.floor(room / n)
+    local past_label = past > 0 and ((self.expanded and "− " or "+ ") .. "Прошедшие события (" .. past .. ")") or ""
+    local count = pages > 1 and (page .. " / " .. pages) or ""
+    local info = columns(headline(past_label, math.floor(width * 0.79), 18),
+        headline(count, math.floor(width * 0.2), 16), width)
+    body[1] = box(info, width, info_h)
+    if status then body[2] = box(headline(status, width, 15), width, info_h) end
+    if #rows == 0 and not day.unavailable then
+        body[#body + 1] = headline(past > 0 and "На сегодня всё" or "На этот день событий нет.", width, 20)
+    end
+    local y = body:getSize().h
+    local group
+    self.hits, self.info_h = {}, info_h
+    for i = top, last do
+        local item = rows[i]
+        if item.current and not group then
+            group = VerticalGroup:new { align = "left", allow_mirroring = false }
+            group[1] = box(headline("СЕЙЧАС", width - 2 * border, 15), width - 2 * border, scale(25))
+            y = y + border + scale(25)
+        end
+        local parent = group or body
+        local w = width - (group and 2 * border or 0)
+        parent[#parent + 1] = box(eventLine(item.event, w - 2 * pad, h - thin, factor), w, h - thin)
+        self.hits[#self.hits + 1] = { y = y, bottom = y + h, event = item.event }
+        y = y + h
+        if group and (i == last or not rows[i + 1].current) then
+            body[#body + 1] = FrameContainer:new { bordersize = border, padding = 0, radius = 0, group }
+            group, y = nil, y + border - thin
+        else
+            parent[#parent + 1] = rule(w, 1)
+        end
+    end
+    body:resetLayout()
+    body[#body + 1] = VerticalSpan:new { width = math.max(0, height - body:getSize().h) }
+    body:resetLayout()
+    return body
+end
+
+function DayPage:onDailyTap(_, ges)
+    local y = ges.pos.y - self.body_y
+    if y < self.info_h and self.past > 0 then
+        self.change_page(1, not self.expanded)
+    else
+        for _, hit in ipairs(self.hits) do
+            if y >= hit.y and y < hit.bottom then self.details(hit.event); break end
+        end
+    end
+    return true
+end
+
+function DayPage:onDailySwipe(_, ges)
+    local step = ges.direction == "north" and 1 or ges.direction == "south" and -1
+    if not step then return self:onGridSwipe(nil, ges) end
+    local page = self.page_number + step
+    if page >= 1 and page <= self.pages then self.change_page(page, self.expanded) end
+    return true
 end
 
 function DayPage:init()
@@ -212,6 +341,7 @@ function DayPage:init()
     self.dimen = Geom:new { w = screen_width, h = screen_height }
     self.key_events.Close = { { "Back" } }
     local margin = scale(self.landscape and 12 or 18)
+    self.margin = margin
     local width = screen_width - 2 * margin
     local day = self.cache.days[self.day_index]
     local number, month_year, weekday = Data.dayHeading(day.date)
@@ -225,8 +355,36 @@ function DayPage:init()
         space(6),
         rule(width, 2),
     }
+    local daily = self.mode == "day"
+    if daily then
+        self.clock = headline(self.now, math.floor(width / 5), 24)
+        header[1] = columns(headline(daily_title, math.floor(width * 0.78), 28), self.clock, width)
+    end
     local footer = self:footer(width)
     local viewport = math.max(1, screen_height - 2 * margin - header:getSize().h - footer:getSize().h - scale(10))
+    self.body_y = margin + header:getSize().h
+    local function gesture(name, kind, y, h)
+        self.ges_events[name] = { GestureRange:new {
+            ges = kind, range = Geom:new { x = margin, y = y, w = width, h = h },
+        } }
+    end
+    if self.tabs then gesture("NavTap", "tap", self.body_y + viewport + scale(10), footer:getSize().h) end
+    local body
+    if daily then
+        gesture("DailyTap", "tap", self.body_y, viewport)
+        gesture("DailySwipe", "swipe", self.body_y, viewport)
+        body = self:daily(day, width, viewport)
+    else
+        header, body = self:calendarBody(header, day, daily_title, relative, width, viewport, margin, side, month, desk, calendar, factor)
+    end
+    self[1] = FrameContainer:new {
+        padding = margin, bordersize = 0, width = screen_width, height = screen_height, background = WHITE,
+        invert = G_reader_settings and G_reader_settings:isTrue("night_mode"),
+        VerticalGroup:new { header, body, space(10), footer },
+    }
+end
+
+function DayPage:calendarBody(header, day, daily_title, relative, width, viewport, margin, side, month, desk, calendar, factor)
     local left = side and (month and math.floor(width * 0.49) or math.min(scale(100), math.floor(width / 4))) or 0
     local gap = side and scale(12) or 0
     local grid
@@ -284,10 +442,7 @@ function DayPage:init()
             scroll,
         }
     end
-    self[1] = FrameContainer:new {
-        padding = margin, bordersize = 0, width = screen_width, height = screen_height, background = WHITE,
-        VerticalGroup:new { header, body, space(10), footer },
-    }
+    return header, body
 end
 
 function DayPage:onShow()

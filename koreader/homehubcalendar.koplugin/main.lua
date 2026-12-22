@@ -14,7 +14,7 @@ local mime = require("mime")
 local Data = require("homehub_data")
 
 local Cache = require("homehub_cache")
-local VERSION = "0.5.0"
+local VERSION = "0.5.1"
 local CONNECT_FILE = "/homehubcalendar-connect.txt"
 
 local FallbackViewer = TextViewer:extend {}
@@ -167,8 +167,38 @@ function HomeHub:cancelTick()
     if self.tick then UIManager:unschedule(self.tick); self.tick = nil end
 end
 
+-- Часы обновляются без сетевых запросов. Не закрывать диалоги поверх календаря.
+function HomeHub:armDay(immediate)
+    local viewer = self.viewer
+    if self.sleeping or not viewer or not viewer.clock then return end
+    self.tick = function()
+        self.tick = nil
+        if self.sleeping or self.viewer ~= viewer then return end
+        if UIManager:getTopmostVisibleWidget() == viewer then
+            local today = self:today()
+            local clock = Data.clock((self.settings:readSetting("schedule") or {}).generated)
+            local day = viewer.cache.days[viewer.day_index]
+            local _, past, active = Data.agenda(day, today, clock, viewer.expanded)
+            if viewer.today ~= today or past ~= viewer.past or active ~= viewer.active then
+                local date = viewer.today == self.date and today or self.date
+                if date ~= self.date then self:showDay(date)
+                else self:showDay(date, viewer.status, viewer.page_number, viewer.expanded) end
+                return
+            end
+            viewer.clock:setText(clock)
+            UIManager:setDirty(viewer, function() return "ui", require("ui/geometry"):new {
+                x = 0, y = 0, w = Screen:getWidth(), h = viewer.body_y,
+            } end)
+        end
+        self:armDay()
+    end
+    if immediate then self.tick()
+    else UIManager:scheduleIn(60 - os.time() % 60, self.tick) end
+end
+
 function HomeHub:armDesk()
     self:cancelTick()
+    if self.mode == "day" then return self:armDay() end
     if self.mode ~= "desk" or self.sleeping or not self.viewer then return end
     local snapshot = self.settings:readSetting("schedule")
     local instant = snapshot and snapshot.generated
@@ -205,6 +235,10 @@ end
 
 function HomeHub:onResume()
     self.sleeping = false
+    if self.mode == "day" and self.viewer then
+        self:cancelTick()
+        self:armDay(true)
+    end
     if self.mode == "desk" and self.viewer then
         local today = self:today()
         if self.date ~= today then
@@ -329,7 +363,15 @@ function HomeHub:options()
     end
     local snapshot = self.settings:readSetting("schedule") or {}
     local available = snapshot.koreader_version or ""
+    local token = self.settings:readSetting("widget_token")
     local entries = {
+        { token and "Обновить" or "Подключить", function()
+            if token then self:refresh(self.date, not snapshot.generated and self.date == self:today() and self.mode ~= "month")
+            else self:connectCalendar() end
+        end },
+        { "Сегодня", function() self:navigate(self:today()) end },
+        { "Повернуть", function() self:toggleRotation(self.date) end },
+        { "К книге", function() self:leaveCalendar() end },
         { self.mode == "desk" and "Вернуться к дню" or "Настольный режим", function()
             self.mode = self.mode == "desk" and "day" or "desk"
             self:showDay(self:today())
@@ -347,12 +389,13 @@ function HomeHub:options()
                 { "60 минут", function() save("interval", 60) end },
             })
         end },
-        { "Повернуть", function() self:toggleRotation(self.date) end },
         { "Версия " .. VERSION, function()
             notice("На Kindle: " .. VERSION .. "\nПо последней сводке: " .. (available ~= "" and available or "обновите календарь"))
         end },
     }
-    self:choose("Домашний календарь", entries)
+    local generated = snapshot.generated
+    self:choose(generated and ("Сводка от " .. Data.dateLabel(generated) .. " в " .. generated:sub(12, 16))
+        or "Домашний календарь", entries)
 end
 
 local function period(date, mode)
@@ -375,7 +418,7 @@ function HomeHub:navigate(date)
     end
 end
 
-function HomeHub:showDay(date, status)
+function HomeHub:showDay(date, status, page_number, expanded)
     self:closeViewer()
     if self.book_rotation == nil then
         self.book_rotation = Screen:getRotationMode()
@@ -422,6 +465,16 @@ function HomeHub:showDay(date, status)
     end
     local ok, page = pcall(function()
         return require("homehub_page"):new {
+            now = Data.clock((self.settings:readSetting("schedule") or {}).generated),
+            page_number = page_number, expanded = expanded,
+            change_page = function(n, open) self:showDay(date, status, n, open) end,
+            details = function(event)
+                local lines = { event.title }
+                for _, value in ipairs({event.time, event.who, event.location, event.note}) do
+                    if value ~= "" then lines[#lines + 1] = value end
+                end
+                UIManager:show(TextViewer:new { title = Data.dateLabel(date), text = table.concat(lines, "\n\n") })
+            end,
             cache = cache, day_index = index, today = today, status = status, buttons = buttons,
             landscape = landscape, turn_day = turn, close_callback = on_close, mode = self.mode,
             month_days = self.mode == "month" and Cache.days(self.settings) or nil,
