@@ -140,6 +140,19 @@ def test_android_today(page, stack, width, theme):
                                 event("Школа", "08:00", "09:00", offset=1), event("Скрыто", "07:00", "08:00", "b", 1)])
         client.route("**/api/events?*", events)
         visit("08:00")
+        client.locator(".tabbar").get_by_role("button", name="Ещё").click()
+        menu = client.get_by_role("dialog", name="Ещё")
+        rows = menu.locator(".more-links button")
+        expect(rows).to_have_text(["Свободно", "Люди", "Настройки"])
+        assert rows.evaluate_all("""buttons => buttons.every(b => {
+          const icon = b.querySelector('svg')
+          const style = getComputedStyle(b)
+          return b.offsetWidth === b.parentElement.clientWidth && b.offsetHeight >= 48 &&
+            style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' &&
+            icon.clientWidth >= 20 && getComputedStyle(icon).stroke !== 'none'
+        })""")
+        menu.get_by_role("button", name="Готово").click()
+        expect(menu).not_to_be_visible()
         expect(client.locator(".overlaps summary")).to_contain_text("· 1")
         client.locator(".overlaps summary").click()
         expect(client.locator(".pair")).to_contain_text("10:30–11:00")
