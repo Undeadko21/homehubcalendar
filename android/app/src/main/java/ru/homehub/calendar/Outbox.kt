@@ -26,7 +26,17 @@ import java.security.MessageDigest
  */
 object Outbox {
     private const val SEND = "cloud-outbox"
-    private fun file(context: Context) = File(context.filesDir, "ops.json")
+    // Ключ облака остаётся прежним при смене адреса VPS или обновлении токена.
+    // Перенос старой очереди выполняется до смены подключения, под блокировкой Outbox.
+    @Synchronized
+    internal fun file(context: Context): File {
+        val key = Prefs(context).cloudKey
+        val scope = if (key.isNullOrBlank()) "local" else UUID.nameUUIDFromBytes(key.encodeToByteArray()).toString()
+        val target = File(context.filesDir, "ops-$scope.json")
+        val legacy = File(context.filesDir, "ops.json")
+        if (legacy.exists() && !target.exists()) Os.rename(legacy.path, target.path)
+        return target
+    }
     private fun snapshotFile(context: Context) = File(context.filesDir, "snapshot.json")
 
     private fun read(file: File): String? = try {
@@ -119,10 +129,16 @@ object Outbox {
     /** Вызывается только OutboxWorker из последовательной цепочки WorkManager. */
     internal fun upload(context: Context): Boolean {
         val prefs = Prefs(context)
-        val token = prefs.cloudToken ?: return false
-        val key = prefs.cloudKey ?: return false
-        val name = prefs.opsFile
-        val batch = pendingBatch(context, "$name\u0000$token\u0000$key") ?: return false
+        val token: String
+        val key: String
+        val name: String
+        val batch: Batch
+        synchronized(this) {
+            token = prefs.cloudToken ?: return false
+            key = prefs.cloudKey ?: return false
+            name = prefs.opsFile
+            batch = pendingBatch(context, "$name\u0000$token\u0000$key") ?: return false
+        }
         val bytes = Cloud.encrypt(Base64.decode(key, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP), batch.json)
         Cloud.upload(token, name, bytes)
         markUploaded(context, batch)

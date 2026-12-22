@@ -12,16 +12,19 @@ import org.json.JSONObject
 import java.time.OffsetDateTime
 
 class WidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0), intent.getIntExtra("col", -1))
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0), intent.getIntExtra("col", -1), intent.getIntExtra("width", 250))
 }
 
 /** Строка списка: заголовок дня или событие. */
 private sealed class Row {
     data class Day(val label: String) : Row()
+    data class Columns(val cells: List<String>) : Row()
+    data class Next(val event: WidgetEvent) : Row()
+    data class Shop(val item: Purchase, val scope: String) : Row()
     data class Ev(val j: JSONObject) : Row()
 }
 
-private class Factory(private val context: Context, private val widgetId: Int, private val col: Int) : RemoteViewsService.RemoteViewsFactory {
+private class Factory(private val context: Context, private val widgetId: Int, private val col: Int, private val width: Int) : RemoteViewsService.RemoteViewsFactory {
     private var rows: List<Row> = emptyList()
     private var cfg = WidgetCfg()
 
@@ -29,7 +32,7 @@ private class Factory(private val context: Context, private val widgetId: Int, p
     override fun onDestroy() {}
     override fun getCount() = rows.size
     override fun getLoadingView(): RemoteViews? = null
-    override fun getViewTypeCount() = 2
+    override fun getViewTypeCount() = 5
     override fun getItemId(position: Int) = position.toLong()
     override fun hasStableIds() = false
 
@@ -37,6 +40,11 @@ private class Factory(private val context: Context, private val widgetId: Int, p
         cfg = WidgetPrefs(context).get(widgetId)
         val prefs = Prefs(context)
         val hidden = prefs.hidden
+        val mode = WidgetModes(context).get(widgetId)
+        if (mode != WidgetMode.AGENDA) {
+            rows = runCatching { specialRows(prefs, mode) }.getOrElse { listOf(Row.Day("Обновите календарь")) }
+            return
+        }
         val json = prefs.widgetJson ?: run { rows = emptyList(); return }
         val out = mutableListOf<Row>()
         val now = OffsetDateTime.now()
@@ -67,11 +75,82 @@ private class Factory(private val context: Context, private val widgetId: Int, p
         rows = out
     }
 
+    private fun specialRows(prefs: Prefs, mode: WidgetMode): List<Row> {
+        val scope = prefs.cacheScope
+        val root = JSONObject(Outbox.snapshot(context) ?: return listOf(Row.Day("Обновите календарь")))
+        if (mode == WidgetMode.SHOPPING) {
+            return purchases(root, Outbox.pending(context)).groupBy { it.list }.flatMap { (name, items) ->
+                listOf(Row.Day(name)) + items.map { Row.Shop(it, scope) }
+            }
+        }
+        val generated = OffsetDateTime.parse(root.getString("generated"))
+        val now = OffsetDateTime.now(generated.offset)
+        val today = now.toLocalDate()
+        if (today > generated.toLocalDate().plusDays(7)) return listOf(Row.Day("Обновите календарь"))
+        val events = upcoming(root, prefs.hidden, now)
+        val people = root.optJSONArray("people").objects()
+        if (mode == WidgetMode.NEXT) {
+            val next = events.firstOrNull { !it.allDay && !it.absent } ?: events.firstOrNull { !it.absent } ?: return emptyList()
+            val target = if (next.start.isAfter(now)) next.start else next.end
+            WidgetBoundaryWorker.schedule(context, target.toInstant().toEpochMilli())
+            return listOf(Row.Next(next))
+        }
+        if (mode == WidgetMode.WEEK) return (0L..6L).map { offset ->
+            val day = today.plusDays(offset)
+            val dayEvents = events.filter { it.occurs(day) }
+            val first = dayEvents.firstOrNull()
+            val summary = when {
+                first != null -> first.time() + "  " + first.title + if (dayEvents.size > 1) "   +${dayEvents.size - 1}" else ""
+                day > generated.toLocalDate().plusDays(7) -> "Обновите календарь"
+                else -> "Свободно"
+            }
+            Row.Columns(listOf(day.format(widgetDay), summary))
+        }
+        val dayEvents = events.filter { it.occurs(today) }
+        val columns = people.map { person ->
+            val mine = dayEvents.filter { it.belongs(person.getString("id")) }
+            person.getString("name") + "\n" + mine.joinToString("\n\n") { it.time() + "\n" + it.title }.ifEmpty { "Свободно" }
+        }.toMutableList()
+        val other = dayEvents.filter { event -> people.none { event.belongs(it.getString("id")) } }
+        if (other.isNotEmpty()) columns += "Общие\n" + other.joinToString("\n\n") { it.time() + "\n" + it.title }
+        return columns.chunked((width / 105).coerceIn(1, 4)).map { Row.Columns(it) }
+    }
+
     override fun getViewAt(position: Int): RemoteViews {
         return when (val row = rows.getOrNull(position)) {
             is Row.Day -> RemoteViews(context.packageName, R.layout.widget_day).apply {
                 setTextViewText(R.id.d_label, row.label)
                 setTextViewTextSize(R.id.d_label, TypedValue.COMPLEX_UNIT_SP, 11f * cfg.scale / 100f)
+            }
+            is Row.Columns -> RemoteViews(context.packageName, R.layout.widget_cells).apply {
+                removeAllViews(R.id.cells)
+                row.cells.forEach { text ->
+                    addView(R.id.cells, RemoteViews(context.packageName, R.layout.widget_cell).apply {
+                        setTextViewText(R.id.cell, text)
+                        setTextViewTextSize(R.id.cell, TypedValue.COMPLEX_UNIT_SP, 13f * cfg.scale / 100f)
+                    })
+                }
+                setOnClickFillInIntent(R.id.cells, Intent().putExtra("open", true))
+            }
+            is Row.Shop -> RemoteViews(context.packageName, R.layout.widget_purchase).apply {
+                val item = row.item
+                setTextViewText(R.id.purchase, (if (item.done) "☑  " else "☐  ") + item.title + if (item.pending) "  · …" else "")
+                setTextViewTextSize(R.id.purchase, TypedValue.COMPLEX_UNIT_SP, 16f * cfg.scale / 100f)
+                setOnClickFillInIntent(R.id.purchase, Intent().putExtra("item", item.id)
+                    .putExtra("rowScope", row.scope).putExtra("done", !item.done))
+            }
+            is Row.Next -> RemoteViews(context.packageName, R.layout.widget_next).apply {
+                val e = row.event
+                val upcoming = e.start.toInstant().toEpochMilli() > System.currentTimeMillis()
+                val target = if (upcoming) e.start else e.end
+                setTextViewText(R.id.next_title, e.title)
+                setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 19f * cfg.scale / 100f)
+                setTextViewText(R.id.next_time, e.start.format(widgetDay) + " · " + e.time())
+                setChronometerCountDown(R.id.next_counter, true)
+                setChronometer(R.id.next_counter, android.os.SystemClock.elapsedRealtime() +
+                    target.toInstant().toEpochMilli() - System.currentTimeMillis(),
+                    if (upcoming) "Через %s" else "До конца %s", true)
+                setOnClickFillInIntent(R.id.next_root, Intent().putExtra("event", e.raw.optString("id")))
             }
             is Row.Ev -> eventView(row.j)
             null -> RemoteViews(context.packageName, R.layout.widget_day)

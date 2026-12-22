@@ -27,7 +27,10 @@ class Prefs(context: Context) {
                 .putString("cloud_token", code?.token).putString("public_url", code?.publicUrl)
                 .putString("widget_token", code?.widgetToken)
         }
-        edit.apply()
+        synchronized(Outbox) {
+            Outbox.file(context)
+            edit.apply()
+        }
         if (old != cacheScope) {
             Reminders.cancelAll(context)
             context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()

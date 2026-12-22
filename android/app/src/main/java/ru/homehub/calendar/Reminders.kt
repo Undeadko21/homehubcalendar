@@ -60,8 +60,13 @@ object Reminders {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setColor(context.getColor(R.color.red))
-        tripActions(context, id, trip).forEach { n.addAction(it) }
-        extraActions(context, id, route, take).forEach { n.addAction(it) }
+        val actions = tripActions(context, id, trip) + extraActions(context, id, route, take)
+        if (Prefs(context).notifyEnabled) {
+            actions.take(2).forEach { n.addAction(it) }
+            n.addAction(Snooze.action(context, id, title, text, trip, route, take, actions.drop(2)))
+        } else {
+            actions.take(3).forEach { n.addAction(it) }
+        }
         context.getSystemService(NotificationManager::class.java)?.notify(id.hashCode(), n.build())
     }
 
@@ -162,7 +167,9 @@ object Reminders {
         context.getSystemService(AlarmManager::class.java)?.cancel(pending(context, id))
     }
 
+    @Synchronized
     fun cancelAll(context: Context) {
+        Snooze.cancelAll(context)
         val prefs = Prefs(context)
         prefs.scheduledReminders.forEach { cancel(context, it) }
         prefs.scheduledReminders = emptySet()

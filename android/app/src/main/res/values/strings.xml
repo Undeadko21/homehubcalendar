@@ -2,4 +2,8 @@
     <string name="app_name">Календарь</string>
     <string name="widget_name">Семейный день</string>
     <string name="widget_description">События семьи на сегодня и завтра: кто, во сколько, кто отвозит и забирает</string>
+    <string name="shortcut_new">Новое событие</string>
+    <string name="shortcut_lists">Списки покупок</string>
+    <string name="shortcut_tomorrow">Расписание на завтра</string>
+    <string name="shortcut_timer">Живые уведомления</string>
 </resources>

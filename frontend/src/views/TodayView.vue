@@ -1,5 +1,17 @@
 <template>
-  <div class="today" :class="{ kiosk: state.kiosk }">
+  <div class="today" :class="{ kiosk: state.kiosk, android }">
+    <div v-if="android" class="day-switch">
+      <div class="dates" role="group" aria-label="Дни недели">
+        <button v-for="d in week" :key="isoDate(d)" :aria-label="formatDayLong(d)" :aria-pressed="sameDay(day, d)"
+                :class="{ current: sameDay(d, now) }" @click="state.cursor = d">
+          {{ d.toLocaleDateString('ru-RU', { weekday: 'short' }) }}<b>{{ d.getDate() }}</b>
+        </button>
+      </div>
+      <div class="seg" role="group" aria-label="Расписание дня">
+        <button :class="{ on: !grid }" :aria-pressed="!grid" @click="grid = false">Список</button>
+        <button :class="{ on: grid }" :aria-pressed="grid" @click="grid = true">Сетка</button>
+      </div>
+    </div>
     <section class="hero">
       <div class="clock">
         <span class="hm">{{ hm }}</span>
@@ -10,6 +22,26 @@
     </section>
 
     <NowNext v-if="isToday && !state.kiosk" :events="todays" :now="now" />
+
+    <details v-if="android && clashes.length" :key="'overlap-' + isoDate(day)" class="brief overlaps">
+      <summary>Пересечения в расписании · {{ clashes.length }}</summary>
+      <div v-for="pair in clashes" :key="pair.key" class="pair">
+        <strong>{{ pair.time }}</strong>
+        <button v-for="e in pair.events" :key="e.id" @click="openEvent(e)">
+          {{ titleWithIcon(e) }} · {{ who(e) }}
+        </button>
+      </div>
+    </details>
+
+    <details v-if="evening && (loaded || tomorrow.length)" class="brief evening">
+      <summary>Завтра · {{ tomorrow.length ? 'событий ' + tomorrow.length : 'нет событий' }}
+        <small v-if="firstTomorrow">С {{ formatTime(firstTomorrow.start) }} · {{ firstTomorrow.e.title }}</small>
+      </summary>
+      <div class="next-list">
+        <EventPill v-for="e in tomorrow" :key="e.id" :e="e" hide-escort />
+        <button class="btn" @click="state.cursor = nextDay">Открыть завтра</button>
+      </div>
+    </details>
 
     <form class="quick" @submit.prevent="addQuick">
       <input v-model="quickText" placeholder="Быстро: «Йога завтра в 18:30», «купить молоко», «дело: …»" aria-label="Быстро добавить событие, дело или покупку"
@@ -71,11 +103,12 @@
 
     <Skeleton v-if="!loaded && !todays.length" blocks :rows="3" class="sk" />
     <section ref="daySec" class="day-section">
-      <DayGrid v-if="columns.length" :columns="columns" :day="day" :now="now" />
+      <DayList v-if="android && !grid && columns.length" :key="isoDate(day)" :day="day" :now="now" :events="todays" />
+      <DayGrid v-else-if="columns.length" :columns="columns" :day="day" :now="now" />
       <p v-else class="empty">Выберите хотя бы одного человека в списке «Люди».</p>
     </section>
 
-    <section v-if="tomorrow.length" class="next">
+    <section v-if="tomorrow.length && !evening" class="next">
       <h2 class="sec">{{ nextLabel }}</h2>
       <div class="next-list">
         <EventPill v-for="e in tomorrow" :key="e.id" :e="e" hide-escort />
@@ -89,7 +122,7 @@ import Ico from '../components/Ico.vue'
 import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { state, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
+import { androidApp, state, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
 import { api } from '../lib/api'
 
 const quickText = ref('')
@@ -102,16 +135,26 @@ async function addQuick() {
   } catch (err) { toast(err.message) }
 }
 import { useRange } from '../lib/useRange'
-import { addDays, startOfDay, overlaps, isoDate, isoLocal, eventRange, sameDay, relativeDayName, formatTime } from '../lib/dates'
+import { formatDayLong, startOfWeek, addDays, startOfDay, overlaps, isoDate, isoLocal, eventRange, sameDay, relativeDayName, formatTime } from '../lib/dates'
 import EventPill from '../components/EventPill.vue'
 import EscortBadge from '../components/EscortBadge.vue'
 import WeatherNow from '../components/WeatherNow.vue'
 import NowNext from '../components/NowNext.vue'
+import DayList from '../components/DayList.vue'
 import DayGrid from '../components/DayGrid.vue'
 import BirthdayStrip from '../components/BirthdayStrip.vue'
 import CountdownStrip from '../components/CountdownStrip.vue'
 import MicButton from '../components/MicButton.vue'
 
+const android = androidApp && !state.kiosk
+const week = computed(() => Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(day.value), i)))
+const grid = ref(false)
+if (android) {
+  try { grid.value = localStorage.getItem('homecal.android.dayMode') === 'grid' } catch {}
+  watch(grid, (on) => {
+    try { localStorage.setItem('homecal.android.dayMode', on ? 'grid' : 'list') } catch {}
+  })
+}
 const now = ref(new Date())
 const daySec = ref(null)
 let t
@@ -125,7 +168,7 @@ const { events, holidayMap, loaded } = useRange(() => ({ start: day.value, end: 
 // На телефоне при открытии «Сегодня» сразу показываем сетку дня, а не часы и погоду над ней.
 let scrolled = false
 function toGrid() {
-  if (scrolled || !daySec.value || !isToday.value || state.kiosk || window.innerWidth >= 900) return
+  if (android || scrolled || !daySec.value || !isToday.value || state.kiosk || window.innerWidth >= 900) return
   scrolled = true
   // шапка при прокрутке дальше 140 px сворачивается (~80 px) — считаем отступ под ту высоту, что будет после прокрутки
   const full = document.querySelector('.toolbar')?.offsetHeight || 118
@@ -196,6 +239,30 @@ const tomorrow = computed(() =>
   events.value.filter((e) => overlaps(e, nextDay.value, addDays(nextDay.value, 1)) &&
     !(e.all_day && overlaps(e, day.value, addDays(day.value, 1)))),
 )
+
+const evening = computed(() => android && isToday.value && now.value.getHours() >= 18)
+const timed = (list) => list.filter((e) => !e.all_day && !e.absent)
+  .map((e) => ({ e, ...eventRange(e) })).sort((a, b) => a.start - b.start)
+const firstTomorrow = computed(() => timed(tomorrow.value).find((item) => item.start >= nextDay.value))
+const who = (e) => visiblePeople.value.filter((p) => e.people.includes(p.id)).map((p) => p.name).join(', ') || 'Семья'
+
+// Сравниваем только видимые события. Касание границ и поездка к своему событию не считаются.
+const clashes = computed(() => {
+  const items = timed(todays.value)
+  const pairs = []
+  for (const [i, a] of items.entries()) {
+    for (let j = i + 1; j < items.length && items[j].start < a.end; j++) {
+      const b = items[j]
+      if (a.e.duty?.parent?.id === b.e.id || b.e.duty?.parent?.id === a.e.id) continue
+      const start = Math.max(day.value, b.start)
+      const end = Math.min(nextDay.value, a.end, b.end)
+      if (start >= end || (isToday.value && end <= now.value)) continue
+      pairs.push({ key: JSON.stringify([a.e.id, b.e.id]), events: [a.e, b.e],
+        time: formatTime(new Date(start)) + '–' + formatTime(new Date(end)) })
+    }
+  }
+  return pairs
+})
 
 // Замена водителя одной кнопкой: занят или никто не назначен → первый свободный взрослый.
 const fixing = ref(false)
@@ -304,4 +371,26 @@ const trips = computed(() =>
   .day-section { scroll-margin-top: var(--toolbar-h, 118px); }
 }
 .kiosk .today { padding: 28px 32px; max-width: none; }
+
+.today.android { gap: 16px; }
+.android .day-switch { order: -5; display: grid; gap: 12px; }
+.brief { order: -4; border-radius: 14px; background: var(--surface); padding: 0 14px; overflow-wrap: anywhere; }
+.brief summary { padding: 14px 0; cursor: pointer; font-weight: 600; }
+.brief summary small { display: block; margin-top: 5px; font-weight: 400; color: var(--ink-2); }
+.brief .next-list { padding-bottom: 12px; }
+.pair { border-top: 1px solid var(--line); padding: 10px 0; }
+.pair button { display: block; width: 100%; text-align: left; min-height: 44px; border: 0; background: none; color: var(--tint); }
+.android .nn { order: -4; max-width: none; }
+.android .nn :deep(.ln) { padding: 14px; overflow-wrap: anywhere; }
+.android .nn :deep(.v .p) { white-space: normal; }
+.android .day-section, .android .free-day, .android .sk { order: -3; }
+.android .trips { order: -2; }
+.android .next { order: -1; }
+.day-switch .seg button { flex: 1; min-height: 40px; }
+.dates { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dates button { display: grid; justify-items: center; gap: 3px; border: 0; padding: 3px 0; background: none; color: var(--ink-2); font-size: 12px; text-transform: uppercase; }
+.dates b { color: var(--ink); font-size: 16px; line-height: 34px; width: 34px; border-radius: 50%; }
+.dates .current { color: var(--tint); }
+.dates .current b { box-shadow: inset 0 0 0 1px var(--tint); }
+.dates [aria-pressed=true] b { background: var(--ink); color: var(--surface); box-shadow: none; }
 </style>

@@ -1,0 +1,18 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new" android:shortcutShortLabel="@string/shortcut_new">
+        <intent android:action="ru.homehub.calendar.new" android:targetPackage="ru.homehub.calendar"
+            android:targetClass="ru.homehub.calendar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="lists" android:shortcutShortLabel="@string/shortcut_lists">
+        <intent android:action="ru.homehub.calendar.lists" android:targetPackage="ru.homehub.calendar"
+            android:targetClass="ru.homehub.calendar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="tomorrow" android:shortcutShortLabel="@string/shortcut_tomorrow">
+        <intent android:action="ru.homehub.calendar.tomorrow" android:targetPackage="ru.homehub.calendar"
+            android:targetClass="ru.homehub.calendar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="timer" android:shortcutShortLabel="@string/shortcut_timer">
+        <intent android:action="ru.homehub.calendar.timer" android:targetPackage="ru.homehub.calendar"
+            android:targetClass="ru.homehub.calendar.MainActivity" />
+    </shortcut>
+</shortcuts>

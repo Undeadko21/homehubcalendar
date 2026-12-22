@@ -1,0 +1,3 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cell" android:layout_width="0dp" android:layout_weight="1"
+    android:layout_height="wrap_content" android:padding="5dp" android:textColor="@color/ink" />

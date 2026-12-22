@@ -50,8 +50,14 @@ class AppBridge(private val activity: MainActivity) {
         val keys = runCatching { JSONArray(json) }.getOrNull() ?: return false
         if ((0 until keys.length()).any { keys.get(it) !is String }) return false
         prefs.hidden = keys.toString()
+        Outbox.snapshot(activity)?.let { LiveUpdates.reconcile(activity, JSONObject(it)) }
         activity.runOnUiThread { Widgets.renderAll(activity) }
         return true
+    }
+
+    @JavascriptInterface
+    fun openLiveUpdates() = activity.runOnUiThread {
+        activity.startActivity(Intent(activity, LiveActivity::class.java))
     }
 
     @JavascriptInterface
@@ -192,6 +198,21 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var errorView: LinearLayout
     private lateinit var errorText: TextView
+    private var shortcut = ""
+    private fun takeShortcut(i: Intent) {
+        shortcut = when (i.action) {
+            "ru.homehub.calendar.new" -> "?shortcut=new"
+            "ru.homehub.calendar.lists" -> "?view=lists"
+            "ru.homehub.calendar.tomorrow" -> "?shortcut=tomorrow"
+            "ru.homehub.calendar.timer" -> {
+                startActivity(Intent(this, LiveActivity::class.java))
+                ""
+            }
+            else -> ""
+        }
+        i.action = null
+    }
+
     private lateinit var connection: String
     private var server: String? = null
     /** Адрес, который сейчас открыт в WebView: домашний или публичный. */
@@ -277,6 +298,7 @@ class MainActivity : Activity() {
             setBackgroundColor(getColor(R.color.bg))
             addView(web); addView(errorView); padForSystemBars()
         })
+        if (savedInstanceState == null) takeShortcut(intent)
         showOffline()
         load()
         Widgets.schedule(this)
@@ -288,7 +310,10 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (::web.isInitialized && connection == Prefs(this).cacheScope) web.reload()
+        if (::web.isInitialized && connection == Prefs(this).cacheScope) {
+            takeShortcut(intent)
+            if (shortcut.isNotEmpty()) load() else web.reload()
+        }
     }
 
     fun reloadIfChanged(): Boolean {
@@ -409,7 +434,8 @@ class MainActivity : Activity() {
             if (!ok && (offline || showOffline())) return@launch
             offline = false
             active = base
-            web.loadUrl("$active/")
+            web.loadUrl("$active/$shortcut")
+            shortcut = ""
         }
     }
 
