@@ -148,28 +148,15 @@ struct DesktopWidgetView: View {
         let gridHeight = month ? min(height - (compact ? 18 : 58), CGFloat(rows) * 29 + 16) : 42
         let labels = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"]
         let first = month ? 0 : (cal.component(.weekday, from: current) + 5) % 7
-        let grid = LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 0) {
+        let cellHeight = (gridHeight - 14) / CGFloat(rows)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 1), count: 7)
+        let grid = LazyVGrid(columns: columns, spacing: 0) {
             ForEach(0..<7, id: \.self) { i in
                 Text(labels[(first + i) % 7]).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
             }
             ForEach(dates.indices, id: \.self) { i in
                 if let day = dates[i] {
-                    let busy = !(grouped[day] ?? []).isEmpty
-                    let available = covered(day) || busy
-                    Button {
-                        selected = day
-                    } label: {
-                        Text(dayNumber(day)).font(.system(size: min(14 * scale, (gridHeight - 14) / CGFloat(rows) - 4),
-                                                          weight: busy ? .bold : .regular))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: (gridHeight - 14) / CGFloat(rows))
-                            .foregroundStyle(day == focus && available ? Color.white : Color.primary)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(day == focus && available ? Color.accentColor : Color.clear))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!available)
-                    .opacity(available ? 1 : 0.35)
-                    .help(available ? "Событий: \(grouped[day]?.count ?? 0)" : "Нет данных")
+                    dateCell(day, focus: focus, count: grouped[day]?.count ?? 0, height: cellHeight)
                 } else { Color.clear.frame(height: 1) }
             }
         }
@@ -189,6 +176,26 @@ struct DesktopWidgetView: View {
                 }
             }
         }
+    }
+
+    private func dateCell(_ day: Date, focus: Date, count: Int, height: CGFloat) -> some View {
+        let available = count > 0 || covered(day)
+        let active = day == focus && available
+        let size = max(8, min(14 * scale, height - 4))
+        let font = Font.system(size: size, weight: count > 0 ? .bold : .regular)
+        let color = active ? Color.accentColor : Color.clear
+        let tip = available ? "Событий: \(count)" : "Нет данных"
+        return Button { selected = day } label: {
+            Text(dayNumber(day)).font(font)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 5).fill(color))
+        }
+        .buttonStyle(.plain)
+        .disabled(!available)
+        .opacity(available ? 1 : 0.35)
+        .help(tip)
     }
 
     private func summary(_ day: Date) -> some View {
