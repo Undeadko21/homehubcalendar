@@ -1,0 +1,23 @@
+-- lua koreader/tests/test_layout.lua
+package.path = "koreader/homehubcalendar.koplugin/?.lua;" .. package.path
+local L = require("homehub_layout")
+assert(L.monthStart("2026-11-27") == "2026-11-01")
+assert(L.monthHeading("2026-11-27") == "Ноябрь 2026")
+assert(L.shiftMonth("2026-12-27", 1) == "2027-01-27")
+assert(L.shiftMonth("2026-01-01", -1) == "2025-12-01")
+assert(L.shiftMonth("2024-01-31", 1) == "2024-02-29")
+assert(L.shiftMonth("2025-03-31", -1) == "2025-02-28")
+local dates, rows = L.monthGrid("2026-11-27")
+assert(rows == 6 and dates[1] == nil and dates[7] == "2026-11-01")
+assert(dates[36] == "2026-11-30" and dates[37] == nil)
+local grid = { x = 10, y = 20, w = 40, h = 50, cols = 7, rows = rows, dates = dates }
+assert(not L.hit(grid, 20, 40))
+assert(L.hit(grid, 250, 20) == "2026-11-01")
+assert(L.hit(grid, 10, 270) == "2026-11-30")
+assert(not L.hit(grid, 290, 20))
+assert(not L.hit(grid, 9, 70))
+assert(not L.hit(grid, 10, 320))
+assert(not L.hit(grid, 250, 19))
+dates, rows = L.monthGrid("2021-02-16")
+assert(rows == 4 and dates[1] == "2021-02-01" and dates[28] == "2021-02-28")
+print("OK: month layout")

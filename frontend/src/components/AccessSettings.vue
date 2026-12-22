@@ -58,6 +58,23 @@
         <p>3. Через минуту нажмите «Проверить домен». Когда всё зелёное — «Сделать основным адресом» и заново подключите приложения новым кодом (уже подключённые продолжат работать по старому адресу, пока он жив).</p>
       </Help>
 
+      <h3 class="group-title">Списки на Kindle</h3>
+      <div class="group">
+        <div class="row">
+          <span class="lbl">{{ st.kindle_lists ? 'Доступ включён' : 'Доступ отключён' }}</span>
+          <button class="btn" :disabled="busy" @click="grantKindle(true)">{{ st.kindle_lists ? 'Сменить код' : 'Создать код' }}</button>
+        </div>
+        <div v-if="kindleCode" class="row stack">
+          <div class="code kindle-code"><code>{{ kindleCode }}</code><button class="btn" @click="copy(kindleCode)">{{ copied ? 'Скопировано' : 'Копировать' }}</button></div>
+          <small class="muted">Введите код в KOReader. После закрытия страницы он больше не показывается.</small>
+          <button class="btn" @click="kindleCode = ''">Скрыть код</button>
+        </div>
+        <div v-if="st.kindle_lists" class="row">
+          <button class="btn" :disabled="busy" @click="grantKindle(false)">Отключить доступ</button>
+        </div>
+      </div>
+      <p class="group-note">Отдельный код позволяет читать все списки, добавлять пункты и отмечать их выполнение. Смена или отключение кода отзовёт доступ у всех читалок. Доступ к календарю останется прежним.</p>
+
       <h3 class="group-title">Приложения и виджеты вне дома</h3>
       <div class="group">
         <label class="row">
@@ -219,7 +236,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { api } from '../lib/api'
 import Help from './Help.vue'
@@ -227,6 +244,18 @@ import Help from './Help.vue'
 const props = defineProps({ part: { type: String, default: 'status' } })
 
 const st = ref(null)
+const kindleCode = ref('')
+watch(() => props.part, () => { kindleCode.value = '' })
+async function grantKindle(enabled) {
+  if (st.value.kindle_lists && !confirm('Старый код для списков перестанет работать на всех читалках. Продолжить?')) return
+  busy.value = true
+  err.value = ''
+  try {
+    const result = await api.kindleLists(enabled)
+    if (props.part === 'address') kindleCode.value = result.token
+    st.value.kindle_lists = enabled
+  } catch (e) { err.value = String(e.message || e) } finally { busy.value = false }
+}
 const publicUrl = ref('')
 const busy = ref(false)
 const err = ref('')
@@ -356,6 +385,7 @@ small.warn { color: #c93400; }
 .row.stack { flex-direction: column; align-items: stretch; gap: 8px; }
 .cmd { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--fill); padding: 8px 10px; border-radius: 8px; margin: 4px 0; }
 .mini { padding: 2px 8px; font-size: 13px; }
+.code.kindle-code code { white-space: normal; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .code { display: flex; gap: 8px; align-items: center; }
 .code code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; background: var(--fill); padding: 6px 8px; border-radius: 8px; }
 .switch {

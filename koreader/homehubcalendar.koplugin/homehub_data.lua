@@ -70,7 +70,7 @@ local function visibleSources(keys, hidden)
     if visible or #sources == 0 then return sources end
 end
 
-function Data.normalize(payload, hidden)
+function Data.normalize(payload, hidden, hidden_people)
     if type(payload) ~= "table" or type(payload.days) ~= "table" then
         return nil
     end
@@ -78,7 +78,15 @@ function Data.normalize(payload, hidden)
     if not generated:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d") then
         return nil
     end
-    local result = { generated = generated, days = {}, calendars = {} }
+    local result = { generated = generated, days = {}, calendars = {}, people = {},
+        koreader_version = line(payload.koreader_version) }
+    if type(payload.people) == "table" then
+        for id, person in pairs(payload.people) do
+            if type(id) == "string" and type(person) == "table" and line(person.name) ~= "" then
+                result.people[id] = { name = line(person.name) }
+            end
+        end
+    end
     if type(payload.calendars) == "table" then
         for _, cal in ipairs(payload.calendars) do
             if type(cal) == "table" and type(cal.key) == "string" and cal.key ~= "" and line(cal.name) ~= "" then
@@ -99,10 +107,11 @@ function Data.normalize(payload, hidden)
         local events = {}
         for _, item in ipairs(day.events) do
             local sources = type(item) == "table" and visibleSources(item.calendars, hidden)
-            if sources and line(item.title) ~= "" then
+            local people = sources and visibleSources(item.people, hidden_people)
+            if people and line(item.title) ~= "" then
                 events[#events + 1] = {
                     title = line(item.title),
-                    calendars = sources,
+                    calendars = sources, people = people,
                     time = line(item.time),
                     who = line(item.who),
                     location = line(item.location),

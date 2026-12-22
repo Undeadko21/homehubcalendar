@@ -93,7 +93,7 @@ function settings:saveSetting(key, value) self[key] = value end
 function settings:delSetting(key) self[key] = nil end
 function settings:flush() self.writes = (self.writes or 0) + 1 end
 for _, module in ipairs({
-    "datastorage", "dispatcher", "ui/event", "device", "ui/widget/infomessage",
+    "ui/widget/buttondialog", "datastorage", "dispatcher", "ui/event", "device", "ui/widget/infomessage",
     "ui/widget/inputdialog", "ui/network/manager", "ui/uimanager", "json", "mime",
 }) do package.loaded[module] = {} end
 local widget = { extend = function(_, def) return def end }
@@ -111,7 +111,9 @@ assert(plugin:saveConnection(token) and settings.hidden_calendars.a)
 local remove = os.remove
 os.remove = function() end
 settings.file = "mock"
+settings.lists_token, settings.lists_pending = "mock", {}
 assert(plugin:saveConnection(string.rep("b", 32)))
 os.remove = remove
+assert(not settings.lists_token and not settings.lists_pending)
 assert(not settings.hidden_calendars and not settings.schedule and not settings.week_schedules)
 print("KOReader: выбор в меню, сохранение и смена подключения проверены.")

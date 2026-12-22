@@ -24,7 +24,7 @@ from . import live
 from .perf import SLOW_MS
 from . import core
 from .api import access as access_api
-from .api import apps, cloud_api, files, lists, planning, system, writing
+from .api import apps, cloud_api, files, kindle, lists, planning, system, writing
 from .api import push as push_api
 
 
@@ -158,7 +158,10 @@ def current_session(request: Request) -> str | None:
 async def pin_guard(request: Request, call_next):
     path = request.url.path
     upgrade_secret = None
-    if core.settings.pin and path.startswith("/api/") and path not in _PUBLIC_API and not path.startswith("/api/login/qr/"):
+    if path == kindle.PATH:
+        if request.method not in ("GET", "POST") or not kindle.allowed(request):
+            return JSONResponse({"detail": "auth_required"}, status_code=401)
+    elif core.settings.pin and path.startswith("/api/") and path not in _PUBLIC_API and not path.startswith("/api/login/qr/"):
         cookie = request.cookies.get("homecal_auth", "")
         if cookie.startswith("s.") and core.sessions.check(cookie[2:], _pinfp(), _client_ip(request), ua=request.headers.get("user-agent", "")):
             pass
@@ -288,7 +291,7 @@ def ready():
 # ---------- веб-интерфейс ----------
 
 # Маршруты по темам (app/api/*.py). Страница-заглушка SPA ниже должна идти последней.
-for _r in (system, apps, cloud_api, files, lists, planning, writing, access_api, push_api):
+for _r in (system, apps, cloud_api, files, kindle, lists, planning, writing, access_api, push_api):
     app.include_router(_r.router)
 
 

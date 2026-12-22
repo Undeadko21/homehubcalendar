@@ -31,3 +31,12 @@ def test_week_offers_only_visible_calendar_names(api):
     result = api.get("/api/widget?week=true&days=7").json()
     assert result["calendars"] == [{"key": "ya/home", "name": "Дом"}]
     assert "calendars" not in api.get("/api/widget").json()
+
+
+def test_kindle_month_is_opt_in(api):
+    month = api.get("/api/widget?week=true&days=42&kindle=true").json()
+    assert len(month["days"]) == 42
+    assert datetime.fromisoformat(month["days"][0]["date"]).weekday() == 0
+    assert month["koreader_version"]
+    for args in ("days=42", "days=42&week=true", "kindle=true&days=300&week=true"):
+        assert len(api.get("/api/widget?" + args).json()["days"]) == 7

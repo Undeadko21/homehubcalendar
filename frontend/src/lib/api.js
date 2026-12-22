@@ -126,6 +126,7 @@ export const api = {
   setEventPeople: (uid, people) => request('POST', '/api/event-people', { uid, people }),
   setEscort: (uid, occurrence, role, person) => request('POST', '/api/escort', { uid, occurrence, role, person }),
   saveEscortSettings: (s) => request('PUT', '/api/settings/escort', s),
+  kindleLists: (enabled) => request('PUT', '/api/access/kindle', { enabled }),
   access: () => request('GET', '/api/access'),
   putAccess: (body) => request('PUT', '/api/access', body),
   rotateAccess: (which) => request('POST', `/api/access/rotate/${which}`),
