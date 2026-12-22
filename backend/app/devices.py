@@ -48,6 +48,13 @@ def overview(sessions: list[dict], cloud: dict, newest: dict, now: datetime | No
     for s in sessions:
         row = {"id": s["id"], "label": s["label"], "via": s.get("via"), "ip": s.get("ip"), "last": s.get("last"),
                "current": s.get("current"), "app": s.get("app"), "os": s.get("os"), "model": None, "notes": []}
+        sync = s.get("sync")
+        if sync:
+            row["sync"] = sync
+            if sync["conflicts"]:
+                row["notes"].append({"level": "warn", "text": "Есть конфликты. Откройте очередь на этом устройстве."})
+            elif sync["pending"]:
+                row["notes"].append({"level": "info", "text": "Есть неотправленные изменения."})
         want = newest.get(s.get("os") or "") if s.get("app") else None
         if want and _ver(s["app"]) < _ver(want):
             row["update"] = want

@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from .. import access, core, devices
 from . import kindle
@@ -116,6 +116,22 @@ def device_hello(body: Hello, request: Request):
     """Приложение называет себя: код в облаке и модель. Нужен, чтобы вход и файл команд стали одной строкой «Устройств»."""
     cur = _current(request)
     return {"ok": bool(cur and body.code and core.sessions.hello(cur, body.code, body.model))}
+
+
+class DeviceSync(BaseModel):
+    pending: int = Field(strict=True, ge=0, le=1_000_000)
+    conflicts: int = Field(strict=True, ge=0, le=1_000_000)
+    synced_at: AwareDatetime | None = None
+
+
+@router.post("/api/devices/sync")
+def device_sync(body: DeviceSync, request: Request):
+    """Только счётчики своей сессии. Без PIN общую запись на всех не создаём."""
+    cur = _current(request)
+    synced_at = body.synced_at.isoformat(timespec="seconds") if body.synced_at else None
+    return {"ok": bool(cur and core.sessions.report_sync(
+        cur, body.pending, body.conflicts, synced_at, request.headers.get("user-agent", "")
+    ))}
 
 
 @router.get("/api/devices")

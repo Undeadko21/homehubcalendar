@@ -70,6 +70,10 @@ final class AppModel: ObservableObject {
     }
     #endif
 
+    @Published private(set) var changes: [OfflineChange] = []
+    @Published private(set) var sending: UUID?
+    @Published private(set) var syncMessage: String?
+    private var queueReadable = true
     private var failures = 0
     private var busy = false
 
@@ -86,6 +90,7 @@ final class AppModel: ObservableObject {
             lastUpdate = DateParse.parse(snap.generated)
             source = .cache
         }
+        readChanges()
         start()
     }
 
@@ -176,6 +181,7 @@ final class AppModel: ObservableObject {
 
     private func resetConnection() {
         revision += 1
+        readChanges()
         // Явное пустое множество приоритетнее старого localStorage в WebView.
         hiddenCalendars = []
         Notifier.resetConnection()
@@ -221,6 +227,10 @@ final class AppModel: ObservableObject {
                 try accept(data, from: .server)
                 failures = 0
                 webOK = true
+                if await sendChanges(base, request: request), revision == request {
+                    // Получим новый снимок даже если очередь успела опустеть.
+                    Task { await refresh() }
+                }
                 return
             } catch {
                 guard request == revision else { return }
@@ -304,5 +314,139 @@ final class AppModel: ObservableObject {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("HomeHubCalendar/snapshot.json")
+    }
+}
+
+private final class OfflineSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+extension AppModel {
+    private var journal: OfflineJournal {
+        OfflineJournal(folder: Self.cacheURL.deletingLastPathComponent(), server: webBase?.absoluteString ?? serverURL,
+                       connection: Cloud.parse(code)?.key ?? code)
+    }
+
+    private func readChanges() {
+        changes = []
+        sending = nil
+        syncMessage = nil
+        do {
+            changes = try journal.read()
+            queueReadable = true
+        } catch {
+            queueReadable = false
+            syncMessage = "Не удалось прочитать очередь. Изменения на диске сохранены."
+        }
+    }
+
+    private func saveChanges(_ updated: [OfflineChange]) throws {
+        guard queueReadable else { throw CocoaError(.fileReadCorruptFile) }
+        try journal.write(updated)
+        changes = updated
+    }
+
+    func enqueue(_ command: OfflineCommand, replacing id: UUID?) throws {
+        guard command.offline_scope == snapshot?.offlineScope,
+              !changes.contains(where: { $0.blocks(uid: command.uid, calendar: command.calendar) }) else {
+            throw AppError.http(409)
+        }
+        try saveChanges(changes.filter { $0.id != id } + [OfflineChange(command)])
+        syncMessage = "Сохранено на устройстве"
+        Task { await refresh() }
+    }
+
+    func discard(_ id: UUID) {
+        guard sending != id, let change = changes.first(where: { $0.id == id }),
+              change.acceptedUID == nil || change.conflict != nil else { return }
+        do {
+            try saveChanges(changes.filter { $0.id != id })
+            syncMessage = "Убрано из очереди"
+        } catch { syncMessage = "Не удалось обновить очередь" }
+    }
+
+    private func sendChanges(_ base: URL, request: Int) async -> Bool {
+        guard let scope = snapshot?.offlineScope, !scope.isEmpty, queueReadable else { return false }
+        let cookies: [HTTPCookie] = await withCheckedContinuation { cont in
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cont.resume(returning: $0) }
+        }
+        guard request == revision else { return false }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.httpCookieStorage?.setCookies(cookies.filter { $0.name == "homecal_auth" }, for: base, mainDocumentURL: base)
+        let session = URLSession(configuration: config, delegate: OfflineSessionDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+        #if os(macOS)
+        let device = "Macintosh"
+        #else
+        let device = "iPhone"
+        #endif
+        func post(_ path: String, data: Data) async throws -> (Data, Int) {
+            var req = URLRequest(url: base.appendingPathComponent(path))
+            req.setValue("HomeHubApp/\(version) (\(device))", forHTTPHeaderField: "User-Agent")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpMethod = "POST"
+            req.httpBody = data
+            let (body, response) = try await session.data(for: req)
+            return (body, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+
+        var accepted = false
+        for change in changes where change.conflict == nil {
+            guard request == revision, !Task.isCancelled else { return false }
+            guard let index = changes.firstIndex(where: { $0.id == change.id }) else { continue }
+            do {
+                guard change.command.offline_scope == scope else {
+                    var updated = changes
+                    updated[index].conflict = "Подключён другой сервер. Изменение не отправлено."
+                    try saveChanges(updated)
+                    continue
+                }
+                sending = change.id
+                defer { if sending == change.id { sending = nil } }
+                let (body, status) = try await post("api/offline/event", data: JSONEncoder().encode(change.command))
+                guard request == revision, let position = changes.firstIndex(where: { $0.id == change.id }) else { return false }
+                let response = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+                if status == 200, response?["ok"] as? Bool == true,
+                   let pending = response?["pending"] as? Bool, let uid = response?["uid"] as? String, !uid.isEmpty {
+                    if pending {
+                        if change.acceptedUID == nil {
+                            var updated = changes
+                            updated[position].acceptedUID = uid
+                            try saveChanges(updated)
+                            syncMessage = "Принято сервером"
+                            accepted = true
+                        }
+                    } else {
+                        try saveChanges(changes.filter { $0.id != change.id })
+                        syncMessage = "Отправлено в календарь"
+                        accepted = true
+                    }
+                } else if status == 409 || status == 422 || status == 400 || status == 403 {
+                    var updated = changes
+                    let message = (response?["detail"] as? [String: Any])?["message"]
+                    updated[position].conflict = message as? String ?? "Изменение не принято. Проверьте данные и доступ."
+                    try saveChanges(updated)
+                } else {
+                    syncMessage = status == 401 ? "Войдите в календарь для отправки" : "Сервер не подтвердил изменения. Повторим позже."
+                    break
+                }
+            } catch {
+                if request == revision { syncMessage = "Очередь сохранена. Повторим позже." }
+                break
+            }
+        }
+        guard request == revision, !Task.isCancelled else { return false }
+        let conflicts = changes.filter { $0.conflict != nil }.count
+        let info: [String: Any] = ["pending": changes.count - conflicts, "conflicts": conflicts,
+                                   "synced_at": ISO8601DateFormatter().string(from: Date())]
+        if let data = try? JSONSerialization.data(withJSONObject: info) {
+            _ = try? await post("api/devices/sync", data: data)
+        }
+        return accepted
     }
 }

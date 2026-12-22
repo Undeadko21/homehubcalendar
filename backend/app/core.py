@@ -42,7 +42,7 @@ def initialize(config: Settings | None = None) -> None:
     engine = SyncEngine(db, settings.sources, on_change=_synced)
     engine.seed_people(settings.people)
     scheduler = BackgroundScheduler(timezone=tz)
-    cloud = CloudSync(db, lambda: snapshot.build(events, db, tz, weather_cfg=settings.weather))
+    cloud = CloudSync(db, lambda: snapshot.build(events, db, tz, weather_cfg=settings.weather, can_write=_writable))
     sessions = Sessions(db)
     STARTED = datetime.now(tz)
     perf = PerfLog()

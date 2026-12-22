@@ -305,6 +305,10 @@ class BackupService:
                     self.db.objects_changed()
                     self.db._conn.commit()
                     self.db._migrate()
+                    # У восстановленной копии могут отсутствовать квитанции уже принятых команд.
+                    # Не воспроизводим старые очереди клиентов поверх восстановленных данных.
+                    with self.db.tx() as conn:
+                        conn.execute("DELETE FROM kv WHERE key='offline:scope'")
                     self.db.encrypt_secrets()
             finally:
                 src.close()

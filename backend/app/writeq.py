@@ -140,6 +140,9 @@ class WriteService:
                 settled[item["id"]] = settled[parent]
 
     def _settle(self, settled: dict[str, str]) -> None:
+        with self.db.tx() as c:
+            c.executemany("UPDATE offline_receipts SET queue_id=NULL, status=? WHERE queue_id=?",
+                          [(status, key) for key, status in settled.items()])
         items = self.journal()
         for item in items:
             if item.get("queue_id") in settled:
@@ -240,7 +243,7 @@ class WriteService:
                         remote_href = failure.href if href.startswith("pending:") else href
                         if remote_href:
                             self.db.put_object(cal, remote_href, failure.remote)
-                elif any(item_id != op["id"] for item_id in settled) and op.get("before"):
+                elif op["kind"] in ("update", "delete") and op.get("before"):
                     self.db.put_object(cal, href, op["before"])
             else:
                 # Снимок CalDAV, начатый до подтверждения, может ещё не содержать отправленную правку.
@@ -257,6 +260,10 @@ class WriteService:
                 for item in q:
                     if item.get("requires") == op["id"]:
                         item.pop("requires")
+            if (not failure and op["kind"] == "delete") or (failure and op["kind"] == "create"):
+                for row in self.db.query("SELECT uid FROM offline_receipts WHERE queue_id=?", (op["id"],)):
+                    if not self.db.find_object(row["uid"]):
+                        self.db.set_event_people(row["uid"], None)
             self._save_queue(q)
             self._settle(settled)
         self._inflight_id = None

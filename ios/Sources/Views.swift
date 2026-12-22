@@ -9,7 +9,7 @@ struct RootView: View {
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
-        case next, settings
+        case next, settings, offline
         var id: String { rawValue }
     }
 
@@ -23,6 +23,13 @@ struct RootView: View {
                         Button { sheet = .next } label: { Image(systemName: "list.bullet") }
                             .accessibilityLabel("Ближайшие события")
                     }
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        if model.configured {
+                            Button { sheet = .offline } label: {
+                                Image(systemName: model.changes.isEmpty ? "square.and.pencil" : "clock.arrow.circlepath")
+                            }.accessibilityLabel("Офлайн-изменения")
+                        }
+                    }
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button { sheet = .settings } label: { Image(systemName: "gearshape") }
                             .accessibilityLabel("Подключение")
@@ -31,6 +38,7 @@ struct RootView: View {
         }
         .sheet(item: $sheet) { which in
             switch which {
+            case .offline: OfflineEditor(model: model).id(model.revision)
             case .next: NextSheet(model: model)
             case .settings: SettingsSheet(model: model)
             }
