@@ -593,9 +593,21 @@ onUnmounted(() => {
 }
 .problem strong { color: var(--red); font-size: 14px; }
 .tabbar { display: none; }
-.more-links { margin: 12px; }
-.more-links button { gap: 14px; min-height: 52px; }
-.more-links :deep(.ico) { color: var(--tint); }
+.more-links { margin: 4px 0 0; background: var(--surface-2); }
+.more-links > button {
+  appearance: none; width: 100%; min-height: 56px; gap: 14px;
+  border: 0; border-radius: 0; background: transparent; text-align: left;
+}
+.more-links > button:active { background: var(--fill); }
+.more-links > .row + .row::before { left: 54px; }
+.more-links > button::after {
+  content: ''; margin-left: auto; width: 8px; height: 8px;
+  border: solid var(--ink-3); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.more-links :deep(.ico) {
+  flex: 0 0 24px; width: 24px; height: 24px; color: var(--tint);
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
 
 /* --- телефон и узкие окна --- */
 @media (max-width: 899px) {

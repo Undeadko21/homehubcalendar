@@ -199,7 +199,7 @@
       <h3 class="group-title">На этом телефоне</h3>
       <RemindersSettings />
       <div v-if="canLive" class="group">
-        <button class="row" @click="bridge('openLiveUpdates')">
+        <button class="row menu-row" @click="bridge('openLiveUpdates')">
           <span class="lbl">Живые уведомления<small class="muted block">Таймер события и проверка Magic Capsule</small></span>
           <span aria-hidden="true">›</span>
         </button>
