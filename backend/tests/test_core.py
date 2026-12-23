@@ -750,8 +750,18 @@ def test_ops_from_phone_are_applied_once(db):
     def handler(req: httpx.Request) -> httpx.Response:
         path = req.url.path
         if path.endswith("/resources/download"):
-            return httpx.Response(200, json={"href": "https://dl.example/ops"})
-        if req.url.host == "dl.example":
+            if req.url.params["path"] == "app:/ops-phone2.bin":
+                return httpx.Response(200, json={"href": "https://mds.storage.yandex.net/second"})
+            return httpx.Response(200, json={"href": "https://downloader.disk.yandex.ru/ops"})
+        if req.url.host == "downloader.disk.yandex.ru":
+            assert "authorization" not in req.headers
+            return httpx.Response(302, headers={"location": "https://mds.storage.yandex.net/file"})
+        if req.url.host == "mds.storage.yandex.net":
+            assert "authorization" not in req.headers
+            if path == "/second":
+                return httpx.Response(200, content=cloud_state["files"]["ops-phone2.bin"])
+            if cloud_state.get("empty"):
+                return httpx.Response(200, content=b"")
             return httpx.Response(200, content=cloud_state["files"]["ops-phone1.bin"])
         if path.endswith("/resources") and req.url.params.get("path") == "app:/":
             items = [{"name": n, "md5": str(hash(b))} for n, b in cloud_state["files"].items()]
@@ -764,8 +774,16 @@ def test_ops_from_phone_are_applied_once(db):
     cloud_state["files"]["ops-phone1.bin"] = encrypt(cloud.key(), json.dumps(
         [{"id": "ph-1", "t": 1, "type": "item_add", "list_id": lid, "text": "Сыр"}]).encode())
     calls = []
+    cloud_state["empty"] = True
+    cloud_state["files"]["ops-phone2.bin"] = encrypt(cloud.key(), b'[{"id":"other"}]')
+    received = []
+    assert cloud.poll_ops(lambda items: received.extend(items) or True)
+    assert received == [{"id": "other"}]
+    assert cloud.status()["ops_error"] and not cloud.status()["ops_bad"]
+    cloud_state["empty"] = False
     assert cloud.poll_ops(lambda items: calls.append(items) or ops.apply(db, items)) is True
     assert cloud.poll_ops(lambda items: calls.append(items) or ops.apply(db, items)) is False  # файл не менялся
+    assert not cloud.status()["ops_error"]
     assert len(calls) == 1 and "Сыр" in [i["text"] for i in db.lists()[0]["items"]]
 
 
@@ -1329,3 +1347,20 @@ def test_urgent_trip_alert_reminder():
     assert len(al) == 1 and "Танцы" in al[0]["title"] and "некому" in al[0]["title"]
     again = reminders.build([soon, far], [], now + timedelta(minutes=2), tz, None, None, 2)
     assert [r for r in again if r["id"].startswith("alert:trip:")][0]["at"] == al[0]["at"]    # снимок не «дрожит»
+
+@pytest.mark.parametrize("target", ["http://mds.storage.yandex.net/f", "https://yandex.ru.example.org/f",
+                                     "https://downloader.disk.yandex.ru/loop"])
+def test_disk_redirect_limits(target):
+    import httpx
+    from app.cloud import CloudError, YandexDisk
+
+    def handler(req):
+        if req.url.host == "cloud-api.yandex.net":
+            return httpx.Response(200, json={"href": "https://downloader.disk.yandex.ru/file"})
+        assert req.url.host == "downloader.disk.yandex.ru" and req.url.scheme == "https"
+        assert "authorization" not in req.headers
+        return httpx.Response(302, headers={"location": target})
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        with pytest.raises(CloudError):
+            YandexDisk("demo", client).download("ops-demo.bin")
