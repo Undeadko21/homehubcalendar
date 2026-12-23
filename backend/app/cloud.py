@@ -133,7 +133,21 @@ class YandexDisk:
     def download_path(self, path: str) -> bytes:
         r = self._check(self.c.get(f"{API}/resources/download", params={"path": path}, headers=self.h),
                         "запрос скачивания")
-        return self._check(self.c.get(r.json()["href"]), "скачивание файла").content
+        # Диск отдаёт временную ссылку, за ней может быть ещё один адрес хранилища.
+        # OAuth нужен только API. Пустой ответ и редирект нельзя отмечать как прочитанный файл.
+        url = httpx.URL(r.json()["href"])
+        for _ in range(5):
+            if (url.scheme != "https" or url.userinfo or url.port is not None
+                    or not url.host.endswith((".yandex.ru", ".yandex.net", ".yandex.com", ".yandexcloud.net"))):
+                raise CloudError("Яндекс.Диск вернул неизвестный адрес хранилища")
+            part = self._check(self.c.get(url, follow_redirects=False), "скачивание файла")
+            if part.has_redirect_location:
+                url = url.join(part.headers["location"])
+                continue
+            if part.status_code != 200 or not part.content:
+                raise CloudError("Не удалось получить файл с Яндекс.Диска")
+            return part.content
+        raise CloudError("Слишком много перенаправлений Яндекс.Диска")
 
     def public_url(self) -> str:
         """Публичная ссылка на файл; публикует, если ещё не опубликован."""
@@ -224,6 +238,7 @@ class CloudSync:
         devs: dict = {}   # телефоны, которые кладут команды в облако: для страницы «Устройства»
         try:
             disk = self.client_factory(token)
+            download_error = None
             for f in disk.list_ops():
                 name = f["name"]
                 if not name.startswith(("ops-alice-", "ops-once-")):
@@ -233,7 +248,12 @@ class CloudSync:
                 if seen.get(name) == f.get("md5"):
                     continue
                 once = name.startswith(("ops-alice-", "ops-once-"))   # одноразовые файлы (Алиса, кнопки в уведомлениях iPhone/Mac)
-                blob = disk.download(name)                              # сбой сети здесь — попробуем весь опрос через минуту
+                try:
+                    blob = disk.download(name)
+                except CloudError as exc:
+                    # Не запоминаем md5 до успешной загрузки и не задерживаем другие телефоны.
+                    download_error = str(exc)
+                    continue
                 try:
                     if len(blob) > 400_000:
                         raise ValueError("файл слишком большой")
@@ -268,7 +288,7 @@ class CloudSync:
                     except CloudError:
                         pass
             st["ops_md5"] = seen
-            st["ops_error"] = None
+            st["ops_error"] = download_error
         except CloudError as e:
             st["ops_error"] = str(e)
         except Exception as e:  # noqa: BLE001 — сеть
