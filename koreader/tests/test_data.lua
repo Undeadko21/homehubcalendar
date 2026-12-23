@@ -32,6 +32,11 @@ local cache = assert(Data.normalize {
         { date = "2026-11-25", events = {} },
     },
 })
+assert(Data.eventLabel(cache.days[1].events[1]) == "Школа 7")
+cache.days[1].events[1].tentative = true
+local restored = assert(Data.normalize(assert(Data.normalize(cache))))
+assert(Data.eventLabel(restored.days[1].events[1]) == "[?] Школа 7")
+assert(Data.render(restored, 1, nil, "2026-11-24"):find("[?] Школа 7", 1, true))
 assert(not Data.normalize { generated = cache.generated, days = { cache.days[1] } })
 assert(#cache.days[1].events == 1)
 assert(cache.days[1].events[1].title == "Школа 7")

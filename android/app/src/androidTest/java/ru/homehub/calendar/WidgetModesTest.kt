@@ -36,6 +36,21 @@ class WidgetModesTest {
         assertFalse(event.occurs(now.toLocalDate().plusDays(1)))
     }
 
+    @Test fun tentativeLabelAndReminderAreIndependent() {
+        val now = OffsetDateTime.parse("2026-12-22T13:00:00+05:00")
+        val raw = JSONObject("""{"id":"x","title":"План","start":"2026-12-22T12:00:00+05:00","end":"2026-12-22T14:00:00+05:00"}""")
+        val events = JSONArray().put(raw)
+        val data = JSONObject().put("events", events)
+        fun active() = LiveUpdates.current(events, now.toInstant().toEpochMilli(), emptySet())
+        assertEquals("План", active().single().title)
+        raw.put("tentative", true).put("tentative_busy", false)
+        assertEquals("[?] План", upcoming(data, null, now).single().title)
+        assertEquals("[?] План", active().single().title)
+        raw.put("tentative", false).put("tentative_remind", false)
+        assertEquals("План", upcoming(data, null, now).single().title)
+        assertTrue(active().isEmpty())
+    }
+
     @Test fun queuedPurchasesDoNotIncludeTasks() {
         val data = JSONObject("""{"lists":[
             {"name":"Покупки","items":[{"id":1,"text":"Хлеб"},{"id":2,"text":"Сыр"}]},

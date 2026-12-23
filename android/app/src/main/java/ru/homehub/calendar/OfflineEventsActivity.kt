@@ -110,7 +110,7 @@ class OfflineEventsActivity : Activity() {
                     event.optString("revision").isNotBlank() && calendars.any { it.optString("key") == event.optString("calendar") }
                 }.sortedBy { it.optString("start") }.forEach { event ->
                     val time = offlineTime(event.optString("start"))
-                    val button = action(time + "  ·  " + event.optString("title")) { editor(snapshot, calendars, event) }
+                    val button = action(time + "  ·  " + event.eventLabel()) { editor(snapshot, calendars, event) }
                     button.isEnabled = rows.none { row -> row.getJSONObject("op").let { op ->
                         (op.optString("uid") == event.optString("uid") || row.optString("acceptedUid") == event.optString("uid")) && op.optString("calendar") == event.optString("calendar")
                     } }

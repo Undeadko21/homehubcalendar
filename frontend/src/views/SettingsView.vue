@@ -99,6 +99,7 @@
         <span class="lbl">Только «занят», без деталей</span>
         <input v-model="c.private" type="checkbox" class="switch" @change="patch(c, { private: c.private })" />
       </label>
+      <OutlookSettings v-if="c.outlook" :calendar="c" />
       <label v-if="calendarDevice && !c.hidden" class="row">
         <span class="lbl">Показывать на этом {{ calendarDevice }}</span>
         <input type="checkbox" class="switch" :checked="!state.hiddenCalendars.includes(c.key)"
@@ -492,6 +493,7 @@ import BirthdaysEditor from '../components/BirthdaysEditor.vue'
 import RemindersSettings from '../components/RemindersSettings.vue'
 import CloudSettings from '../components/CloudSettings.vue'
 import AccessSettings from '../components/AccessSettings.vue'
+import OutlookSettings from '../components/OutlookSettings.vue'
 import FeedsSettings from '../components/FeedsSettings.vue'
 import ColorPick from '../components/ColorPick.vue'
 import EventReminders from '../components/EventReminders.vue'
@@ -553,7 +555,7 @@ const systemItems = [
     icon: ico('<rect x="3" y="4" width="18" height="6" rx="1.500"/><rect x="3" y="14" width="18" height="6" rx="1.500"/><path d="M7 7h.01M7 17h.01"/>') },
 ]
 const KW = {
-  people: 'цвет ребёнок автопривязка слова порядок колонок общие встречи', calendars: 'владелец скрыть занят приватный',
+  people: 'цвет ребёнок автопривязка слова порядок колонок общие встречи', calendars: 'владелец скрыть занят приватный outlook предварительные встречи',
   trips: 'отвезти забрать дорога шаблон водитель дома', birthdays: 'др каникулы школа', reminders: 'уведомления напомнить минут',
   sources: 'яндекс логин пароль приложения teams битрикс outlook ics подписка синхронизация', outside: 'интернет vpn облако доступ',
   cloud: 'токен диск код подключения алиса снимок', address: 'домен публичный адрес токен чтение виджет', devices: 'qr вход пароль сессии журнал безопасность отключить',

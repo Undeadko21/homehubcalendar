@@ -13,7 +13,7 @@ from ..freetime import find_free
 from .. import absences, birthdays as bd, escorts, recent, school, stats, unusual, widget
 from fastapi import APIRouter, Query
 
-from .. import core
+from .. import core, outlook
 
 router = APIRouter()
 CalendarExclusions = Annotated[list[str] | None, Query()]
@@ -23,6 +23,9 @@ CalendarExclusions = Annotated[list[str] | None, Query()]
 def get_config():
     people = core.db.list_people()
     cals = core.db.list_calendars()
+    for cal in cals:
+        if outlook.supported(core.db, cal):
+            cal["outlook"] = outlook.options(core.db, cal["key"])
     denied = core.write_denied()
     known = {p["id"] for p in people}
     if any(not (set(c["people"]) & known) for c in cals if not c["hidden"]):
@@ -149,6 +152,21 @@ def delete_person(person_id: str):
     return {"ok": True}
 
 
+class OutlookSettings(outlook.Options):
+    key: str
+
+
+@router.put("/api/calendars/outlook")
+def put_outlook(body: OutlookSettings):
+    calendar = core.db.get_calendar(body.key)
+    if not calendar or not outlook.supported(core.db, calendar):
+        raise HTTPException(404, "Подписка Outlook не найдена")
+    core.db.kv_set("settings:outlook:" + body.key, body.model_dump(exclude={"key"}))
+    core.events.invalidate()
+    _last_cache["at"] = 0.0
+    return {"ok": True}
+
+
 class CalendarPatch(BaseModel):
     people: list[str] | None = None
     person_id: str | None = None  # устаревшее: один владелец
@@ -254,7 +272,7 @@ def get_widget(days: int = 2, people: str | None = None, date_from: date | None 
     near = [c for c in countdown.upcoming(core.events, core.db, core.tz) if 0 <= c["days"] <= 90][:1]
     result = widget.build(evs, plist, core.tz, now, days, only, soon, near, start_date=date_from)
     if week:
-        result["koreader_version"] = "0.5.1"
+        result["koreader_version"] = "0.5.2"
         result["calendars"] = [{"key": c["key"], "name": c["name"]} for c in core.db.list_calendars()
                                if not c["hidden"]]
     return result

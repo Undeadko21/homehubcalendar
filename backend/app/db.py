@@ -463,6 +463,7 @@ class Database:
             for k in keys:
                 c.execute("DELETE FROM objects WHERE calendar_key=?", (k,))
                 c.execute("DELETE FROM calendar_people WHERE calendar_key=?", (k,))
+                c.execute("DELETE FROM kv WHERE key=?", ("settings:outlook:" + k,))
             c.execute("DELETE FROM calendars WHERE source_id=?", (source_id,))
             c.execute("DELETE FROM sync_status WHERE source_id=?", (source_id,))
             self.objects_changed()

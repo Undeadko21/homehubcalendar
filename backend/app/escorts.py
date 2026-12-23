@@ -119,7 +119,7 @@ def annotate(events: list[dict], people: dict[str, dict], assignments: dict[tupl
             continue
         s, en = _dt(e["start"]), _dt(e["end"])
         for pid in e["people"]:
-            if pid in busy:
+            if pid in busy and pid not in e.get("tentative_free_people", ()):
                 busy[pid].append((s, en, e))
 
     before, after = timedelta(minutes=before_min), timedelta(minutes=after_min)

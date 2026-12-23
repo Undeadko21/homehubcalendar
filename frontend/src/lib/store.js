@@ -315,6 +315,11 @@ export function eventColor(e) {
   return p?.color || '#8a94a6'
 }
 
+// Одна копия общей встречи может занимать время только у части участников.
+export function countsAsBusy(e, personId) {
+  return e.tentative_busy !== false && !e.tentative_free_people?.includes(personId)
+}
+
 export function calendarEventVisible(event) {
   return !state.hiddenCalendars.length || !event.calendars?.length
     || event.calendars.some((key) => !state.hiddenCalendars.includes(key))

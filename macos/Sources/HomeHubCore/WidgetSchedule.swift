@@ -16,16 +16,22 @@ public enum WidgetSchedule {
     }
 
     /// Интервалы от 30 минут для выбранных людей, с 08:00 до 22:00 по местному времени.
-    public static func gaps(_ items: [AgendaItem], on day: Date, now: Date, calendar: Calendar = .current) -> [DateInterval] {
+    public static func gaps(_ items: [AgendaItem], on day: Date, now: Date, people: Set<String> = [], calendar: Calendar = .current) -> [DateInterval] {
+        let busy = items.filter { item in
+            let event = item.event
+            guard event.countsAsBusy else { return false }
+            guard !event.freePeople.isEmpty else { return true }
+            return event.people.contains { (people.isEmpty || people.contains($0)) && !event.freePeople.contains($0) }
+        }
         guard let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: day),
               let evening = calendar.date(bySettingHour: 22, minute: 0, second: 0, of: day),
-              !items.contains(where: { $0.event.allDay }) else { return [] }
+              !busy.contains(where: { $0.event.allDay }) else { return [] }
         var result = [DateInterval]()
         var cursor = max(morning, Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970 / 60) * 60))
         func gap(until end: Date) {
             if end.timeIntervalSince(cursor) >= 1800 { result.append(DateInterval(start: cursor, end: end)) }
         }
-        for item in items.sorted(by: { $0.start < $1.start }) where item.end > cursor && item.end > item.start {
+        for item in busy.sorted(by: { $0.start < $1.start }) where item.end > cursor && item.end > item.start {
             if item.start >= evening { break }
             gap(until: item.start)
             cursor = max(cursor, item.end)

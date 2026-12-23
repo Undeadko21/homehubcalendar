@@ -203,7 +203,9 @@ def _intent(words: list[str], text: str) -> str:
 
 
 def _events_of(snap: dict, pid: str) -> list[dict]:
-    return sorted((e for e in snap.get("events", []) if pid in e.get("people", [])), key=lambda e: e["start"])
+    events = [e for e in snap.get("events", []) if pid in e.get("people", [])]
+    return sorted(({**e, "title": "предварительно, " + e["title"]} if e.get("tentative") else e
+                   for e in events), key=lambda e: e["start"])
 
 
 def _cap(s: str) -> str:
@@ -326,7 +328,8 @@ def is_free_question(words: list[str]) -> bool:
 def _busy(snap: dict, pids: set, day) -> list[tuple[datetime, datetime]]:
     out = []
     for e in snap.get("events", []):
-        if e.get("all_day") or not pids & set(e.get("people", [])):
+        busy = set(e.get("people", [])) - set(e.get("tentative_free_people", []))
+        if e.get("all_day") or e.get("tentative_busy") is False or not pids & busy:
             continue
         s, en = _dt(e["start"]), _dt(e["end"])
         lo = datetime.combine(day, datetime.min.time(), tzinfo=s.tzinfo)

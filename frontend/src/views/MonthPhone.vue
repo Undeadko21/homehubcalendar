@@ -22,10 +22,10 @@
     </div>
 
     <ul class="day-list">
-      <li v-for="e in dayEvents" :key="e.id" class="row" :style="{ '--c': eventColor(e) }" @click="openEvent(e)">
+      <li v-for="e in dayEvents" :key="e.id" class="row" :class="{ 'is-tentative': e.tentative }" :style="{ '--c': eventColor(e) }" @click="openEvent(e)">
         <span class="bar"></span>
         <span class="mid">
-          <span class="t"><span v-if="state.initials" class="marks" aria-hidden="true"><b v-for="id in e.people.filter((x) => personMark[x])" :key="id" :style="{ '--c': personById[id]?.color }">{{ personMark[id] }}</b></span>{{ titleWithIcon(e) }}</span>
+          <span class="t"><span v-if="state.initials" class="marks" aria-hidden="true"><b v-for="id in e.people.filter((x) => personMark[x])" :key="id" :style="{ '--c': personById[id]?.color }">{{ personMark[id] }}</b></span><span v-if="e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(e) }}</span>
           <span v-if="e.location" class="loc">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.2"/></svg>{{ e.location }}
           </span>

@@ -25,12 +25,16 @@ internal class WidgetModes(context: Context) {
 
 internal fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
 
+// Метка только для вывода. Исходное название остаётся в снимке и в командах.
+internal fun JSONObject.eventLabel() =
+    (if (optBoolean("tentative")) "[?] " else "") + optString("title", "Событие")
+
 internal data class WidgetEvent(
     val raw: JSONObject, val start: OffsetDateTime, val end: OffsetDateTime,
 ) {
     val allDay = raw.optBoolean("all_day")
     val absent = raw.optJSONObject("absent") != null
-    val title = raw.optString("title") + if (absent) " · не идёт" else ""
+    val title = raw.eventLabel() + if (absent) " · не идёт" else ""
     fun time() = if (allDay) "Весь день" else start.format(DateTimeFormatter.ofPattern("HH:mm"))
     fun occurs(day: LocalDate) = start.toLocalDate() <= day && end.toLocalDateTime() > day.atStartOfDay()
     fun belongs(id: String): Boolean {

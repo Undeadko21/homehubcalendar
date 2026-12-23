@@ -14,7 +14,7 @@
     <section v-if="night" class="night-next">
       <template v-if="nextOne">
         <span class="nn-when">{{ whenText(nextOne) }}</span>
-        <span class="nn-what">{{ titleWithIcon(nextOne) }}</span>
+        <span class="nn-what"><template v-if="nextOne.tentative">Предварительно · </template>{{ titleWithIcon(nextOne) }}</span>
       </template>
     </section>
 
@@ -33,11 +33,11 @@
       <section class="col">
         <h2>Дальше</h2>
         <p v-if="!upcoming.length" class="empty">Сегодня и завтра событий нет</p>
-        <div v-for="e in upcoming" :key="e.id" class="ev" :class="{ now: isNow(e) }" :style="{ '--c': eventColor(e) }">
+        <div v-for="e in upcoming" :key="e.id" class="ev" :class="{ 'is-tentative': e.tentative, now: isNow(e) }" :style="{ '--c': eventColor(e) }">
           <span class="when">{{ whenText(e) }}</span>
           <span class="what">
             <span v-if="isNow(e)" class="live"><i></i>идёт сейчас · до {{ formatTime(eventRange(e).end) }}</span>
-            <strong>{{ titleWithIcon(e) }}</strong>
+            <strong><span v-if="e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(e) }}</strong>
             <small>
               <span v-for="p in who(e)" :key="p.id" class="p"><i :style="{ background: p.color }"></i>{{ p.name }}</span>
               <span v-if="e.location" class="loc">{{ e.location }}</span>
@@ -74,7 +74,7 @@
 <script setup>
 import { titleWithIcon } from '../lib/icons'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { state, visiblePeople, personById, eventColor } from '../lib/store'
+import { state, countsAsBusy, visiblePeople, personById, eventColor } from '../lib/store'
 import { useRange } from '../lib/useRange'
 import { api } from '../lib/api'
 import { addDays, startOfDay, isoDate, eventRange, formatTime, relativeDayName } from '../lib/dates'
@@ -107,14 +107,14 @@ const nextOne = computed(() => events.value.filter((e) => !e.duty && !e.all_day 
 const people = computed(() => visiblePeople.value.filter((p) => !p.id.startsWith('_')).map((p) => {
   // поездка взрослого (duty) — тоже занятость; её название уже вида «Забрать Машу: Школа»
   const label = (e) => e.title
-  const mine = events.value.filter((e) => !e.all_day && e.people.includes(p.id) && eventRange(e).end > now.value)
+  const mine = events.value.filter((e) => countsAsBusy(e, p.id) && !e.all_day && e.people.includes(p.id) && eventRange(e).end > now.value)
     .sort((a, b) => +eventRange(a).start - +eventRange(b).start)
   const cur = mine.find((e) => eventRange(e).start <= now.value)
   if (cur) return { ...p, busy: true, status: `${label(cur)} до ${formatTime(eventRange(cur).end)}` }
   const nx = mine.find((e) => eventRange(e).start < addDays(day.value, 1))
   if (nx) return { ...p, busy: false, status: `далее в ${formatTime(eventRange(nx).start)}: ${label(nx)}` }
   // нет событий со временем — «весь день» сегодня (отпуск, командировка, болеет)
-  const allDay = events.value.find((e) => e.all_day && e.people.includes(p.id) && eventRange(e).start <= now.value && eventRange(e).end > now.value)
+  const allDay = events.value.find((e) => countsAsBusy(e, p.id) && e.all_day && e.people.includes(p.id) && eventRange(e).start <= now.value && eventRange(e).end > now.value)
   return { ...p, busy: !!allDay, status: allDay ? allDay.title : 'сегодня свободно' }
 }))
 
@@ -176,6 +176,7 @@ h2 { font-size: 24px; margin: 0 0 12px; letter-spacing: -0.01em; }
 .empty { color: var(--ink-3); font-size: 22px; }
 .ev, .trip { display: flex; gap: 18px; align-items: center; padding: 12px 16px; margin-bottom: 8px; border-radius: 14px;
   background: var(--surface-2); border-left: 6px solid var(--c, var(--ink-3)); }
+.ev.is-tentative { border-left: 0; padding-left: 22px; background: var(--tentative-stripe) left / 6px 100% no-repeat var(--surface-2); }
 .ev.now { box-shadow: inset 0 0 0 2px var(--c); }
 .when { min-width: 96px; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }

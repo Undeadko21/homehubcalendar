@@ -194,5 +194,6 @@ export const api = {
   system: () => request('GET', '/api/system'),
   forgetOps: (name) => request('POST', '/api/cloud/ops-forget', { name }),
   runBackup: () => request('POST', '/api/backup'),
+  saveOutlook: (key, { mode, busy, remind }) => request('PUT', '/api/calendars/outlook', { key, mode, busy, remind }),
   patchCalendar: (key, patch) => request('PATCH', `/api/calendars/${key}`, patch),
 }

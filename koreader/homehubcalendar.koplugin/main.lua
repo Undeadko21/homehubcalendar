@@ -14,7 +14,7 @@ local mime = require("mime")
 local Data = require("homehub_data")
 
 local Cache = require("homehub_cache")
-local VERSION = "0.5.1"
+local VERSION = "0.5.2"
 local CONNECT_FILE = "/homehubcalendar-connect.txt"
 
 local FallbackViewer = TextViewer:extend {}
@@ -470,6 +470,7 @@ function HomeHub:showDay(date, status, page_number, expanded)
             change_page = function(n, open) self:showDay(date, status, n, open) end,
             details = function(event)
                 local lines = { event.title }
+                if event.tentative then lines[#lines + 1] = "Предварительно" end
                 for _, value in ipairs({event.time, event.who, event.location, event.note}) do
                     if value ~= "" then lines[#lines + 1] = value end
                 end

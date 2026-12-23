@@ -71,14 +71,14 @@ const fcEvents = computed(() =>
     const c = eventColor(e)
     return {
       id: e.id,
-      title: (state.initials ? marksText(e) : '') + titleWithIcon(e) + (e.people.length > 1 && !state.initials ? ` (${e.people.length})` : ''),
+      title: (state.initials ? marksText(e) : '') + titleWithIcon(e) + (e.tentative ? ' · предварительно' : '') + (e.people.length > 1 && !state.initials ? ` (${e.people.length})` : ''),
       start: e.start,
       end: e.end,
       allDay: e.all_day,
       backgroundColor: e.all_day && e.star ? `color-mix(in srgb, ${c} 85%, var(--surface))` : `color-mix(in srgb, ${c} var(--ev-bg), var(--surface))`,
       borderColor: c,
       textColor: e.all_day && e.star ? onColor(c) : `color-mix(in srgb, ${c} var(--ev-mix), var(--ink))`,
-      classNames: [e.people.length > 1 && !e.duty ? 'is-shared' : '', e.private ? 'is-private' : '', e.escort_issue ? 'esc-' + e.escort_issue : '', e.duty ? 'is-duty' : '', e.absent ? 'is-absent' : '', e.all_day && !e.star ? 'is-calm' : ''],
+      classNames: [e.tentative ? 'is-tentative' : '', e.people.length > 1 && !e.duty ? 'is-shared' : '', e.private ? 'is-private' : '', e.escort_issue ? 'esc-' + e.escort_issue : '', e.duty ? 'is-duty' : '', e.absent ? 'is-absent' : '', e.all_day && !e.star ? 'is-calm' : ''],
       editable: canMove(e),
       extendedProps: { src: e },
     }
@@ -238,6 +238,13 @@ watch(() => [state.cursor, viewName.value], () => {
 .cal .fc-timegrid-axis-cushion { text-transform: lowercase; }
 .cal .fc-timegrid-event { border: 0 !important; border-left: 3px solid var(--fc-event-border-color) !important; border-radius: 4px; box-shadow: none; }
 .cal .fc-timegrid-event .fc-event-main { padding: 2px 4px; }
+.cal .fc-event.is-tentative { --ev-bg: 9%; --c: var(--ink-2); }
+.cal .fc-timegrid-event.is-tentative, .cal .fc-daygrid-block-event.is-tentative {
+  border-left: 0 !important; padding-left: 5px; background-image: var(--tentative-stripe); background-size: 5px 100%; background-repeat: no-repeat;
+}
+.cal .fc-daygrid-dot-event.is-tentative .fc-daygrid-event-dot {
+  border: none; width: 5px; height: 14px; border-radius: 2px; background: var(--tentative-stripe);
+}
 .cal .fc-timegrid-event .fc-event-title { font-weight: 600; }
 .cal .fc-timegrid-event .fc-event-time { font-size: 11px; opacity: .85; }
 .cal .fc-timegrid-col.fc-day-today { background: transparent; }

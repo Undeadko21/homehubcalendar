@@ -64,7 +64,7 @@ final class EventReminderStore: ObservableObject {
                 guard current == generation else { return }
                 let identifier = prefix + id
                 let content = UNMutableNotificationContent()
-                content.title = plan.event.title
+                content.title = plan.event.displayTitle
                 content.body = plan.minutes == 0 ? "Начинается сейчас" : "Начало через \(plan.minutes) мин"
                 content.sound = .default
                 content.userInfo = ["fire": plan.fire.timeIntervalSince1970]

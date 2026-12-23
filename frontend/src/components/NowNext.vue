@@ -3,11 +3,11 @@
     <div v-for="c in cur" :key="c.e.id" class="ln now" :style="{ '--c': c.color }" @click="openEvent(c.e)">
       <i class="dot" aria-hidden="true"></i>
       <span class="k">Сейчас</span>
-      <span class="v"><strong>{{ c.e.title }}</strong> <span class="p">· {{ c.who }}</span> <span class="p">· до {{ formatTime(c.end) }}</span></span>
+      <span class="v"><strong><template v-if="c.e.tentative">Предварительно · </template>{{ c.e.title }}</strong> <span class="p">· {{ c.who }}</span> <span class="p">· до {{ formatTime(c.end) }}</span></span>
     </div>
     <div v-if="next" class="ln" :style="{ '--c': next.color }" @click="openEvent(next.e)">
       <span class="k">Дальше</span>
-      <span class="v"><strong>{{ formatTime(next.start) }} {{ next.e.title }}</strong> <span class="p">· {{ next.who }}</span> <span class="p">· {{ inText(next.start) }}</span></span>
+      <span class="v"><strong>{{ formatTime(next.start) }} <template v-if="next.e.tentative">Предварительно · </template>{{ next.e.title }}</strong> <span class="p">· {{ next.who }}</span> <span class="p">· {{ inText(next.start) }}</span></span>
     </div>
     <div v-if="go" class="ln go" :style="{ '--c': go.color }">
       <span class="k"><Ico name="car" /> Выезд</span>

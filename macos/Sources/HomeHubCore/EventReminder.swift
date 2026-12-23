@@ -26,7 +26,7 @@ public enum EventReminder {
         let matches = Dictionary(grouping: events.filter { choices[key($0)] != nil }, by: key)
         var result: [String: Plan] = [:]
         for (id, group) in matches {
-            guard group.count == 1, let event = group.first, !event.allDay,
+            guard group.count == 1, let event = group.first, event.allowsReminder, !event.allDay,
                   let start = DateParse.parse(event.start), let minutes = choices[id],
                   [0, 5, 10, 15, 30, 60].contains(minutes) else { continue }
             let fire = start.addingTimeInterval(-Double(minutes) * 60)

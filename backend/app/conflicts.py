@@ -65,6 +65,8 @@ def check(svc: EventService, *, calendar: str, title: str, start: datetime, end:
         if pid == UNASSIGNED:
             continue
         for ev in after + duties:
+            if pid in ev.get("tentative_free_people", ()):
+                continue
             if ev["id"] == NEW_UID or ev["all_day"] or not ev.get("busy", True) or pid not in ev["people"]:
                 continue
             if ev["start"] < e_iso and ev["end"] > s_iso:

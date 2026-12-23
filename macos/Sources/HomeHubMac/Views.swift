@@ -84,6 +84,7 @@ struct ItemRow: View {
                 .frame(width: 78, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.event.title).lineLimit(2)
+                if item.event.tentative { Text("Предварительно").font(.caption.weight(.medium)) }
                 let who = names
                 if !who.isEmpty { Text(who).font(.caption).foregroundStyle(.secondary) }
             }

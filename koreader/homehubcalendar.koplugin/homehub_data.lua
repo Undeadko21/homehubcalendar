@@ -110,7 +110,7 @@ function Data.normalize(payload, hidden, hidden_people)
             local people = sources and visibleSources(item.people, hidden_people)
             if people and line(item.title) ~= "" then
                 events[#events + 1] = {
-                    title = line(item.title),
+                    title = line(item.title), tentative = item.tentative == true,
                     calendars = sources, people = people,
                     time = line(item.time),
                     start = line(item.start), ["end"] = line(item["end"]),
@@ -123,6 +123,10 @@ function Data.normalize(payload, hidden, hidden_people)
         result.days[i] = { date = date, events = events }
     end
     return result
+end
+
+function Data.eventLabel(event)
+    return (event.tentative and "[?] " or "") .. event.title
 end
 
 function Data.dateLabel(date)
@@ -252,7 +256,7 @@ function Data.render(cache, index, status, today)
         rows[#rows + 1] = "\nНа этот день событий нет."
     end
     for _, event in ipairs(day.events) do
-        local title = event.time ~= "" and (event.time .. "  " .. event.title) or event.title
+        local title = (event.time ~= "" and (event.time .. "  ") or "") .. Data.eventLabel(event)
         rows[#rows + 1] = "\n" .. title
         for _, value in ipairs({ event.who, event.location, event.note }) do
             if value ~= "" then

@@ -40,7 +40,7 @@ public enum Agenda {
     /// Текст в строке меню: «Йога · 19:00» или «Сейчас: Йога».
     public static func menuTitle(_ item: AgendaItem?, now: Date, maxTitle: Int = 24, calendar: Calendar = .current) -> String {
         guard let item = item else { return "" }
-        var title = item.event.title
+        var title = item.event.displayTitle
         if title.count > maxTitle { title = String(title.prefix(maxTitle - 1)) + "…" }
         if item.start <= now { return "Сейчас: \(title)" }
         return "\(title) · \(when(item.start, now: now, calendar: calendar))"

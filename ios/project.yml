@@ -51,6 +51,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Widget
+      - path: ../macos/Sources/HomeHubMac/EventStripe.swift
       - path: ../macos/Sources/HomeHubCore
     info:
       path: Widget/Info.plist

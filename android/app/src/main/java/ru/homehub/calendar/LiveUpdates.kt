@@ -26,11 +26,12 @@ internal object LiveUpdates {
         val visible = visibleEvents(events, JSONArray(excluded).toString())
         return (0 until visible.length()).mapNotNull { i ->
             val e = visible.getJSONObject(i)
+            if (!e.optBoolean("tentative_remind", true)) return@mapNotNull null
             if (e.optBoolean("all_day") || e.optJSONObject("absent") != null || e.optString("id").isBlank()) return@mapNotNull null
             val start = runCatching { Instant.parse(e.getString("start")).toEpochMilli() }.getOrNull()
             val end = runCatching { Instant.parse(e.getString("end")).toEpochMilli() }.getOrNull()
             if (start == null || end == null || now < start || now >= end) null
-            else LiveEvent(e.getString("id"), e.optString("title", "Событие"), end)
+            else LiveEvent(e.getString("id"), e.eventLabel(), end)
         }.sortedBy { it.end }
     }
 

@@ -139,7 +139,7 @@ struct MenuScheduleView: View {
             }.monospacedDigit().foregroundStyle(ongoing ? Color.accentColor : Color.secondary)
                 .frame(width: 65, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(event.title).lineLimit(2).help(event.title)
+                Text(event.displayTitle).lineLimit(2).help(event.displayTitle)
                 if !names.isEmpty { Text(names).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 0)
@@ -147,7 +147,7 @@ struct MenuScheduleView: View {
                 Button { NSWorkspace.shared.open(meeting) } label: { Image(systemName: "video.fill") }
                     .help("Подключиться · " + (meeting.host ?? "")).accessibilityLabel("Подключиться к встрече")
             }
-            if !event.allDay && item.start > model.now && model.visibleEvents.contains(where: { $0.id == item.id && $0.start == event.start }) {
+            if event.allowsReminder && !event.allDay && item.start > model.now && model.visibleEvents.contains(where: { $0.id == item.id && $0.start == event.start && $0.allowsReminder }) {
                 EventReminderButton(item: item, model: model)
             }
         }.frame(minHeight: 36)
