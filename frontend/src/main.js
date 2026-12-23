@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import { unifiedAndroid } from './lib/androidSnapshot'
 import './styles.css'
 import { installReporting } from './lib/report'
 
@@ -35,6 +36,14 @@ registerOffline()
 // После загрузки просим докачать файлы остальных экранов — чтобы «Неделя» и «Настройки» открылись и без сети.
 function registerOffline() {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return
+  if (unifiedAndroid) {
+    // Старый SW мог сохранить ответы до смены подключения. В APK есть собственная оболочка.
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      for (const reg of regs) if (reg.active?.scriptURL === location.origin + '/sw.js') reg.unregister().catch(() => {})
+    }).catch(() => {})
+    globalThis.caches?.delete('hh-data-v1').catch(() => {})
+    return
+  }
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
       setTimeout(() => reg.active?.postMessage('precache'), 4000)

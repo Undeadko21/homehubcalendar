@@ -7,8 +7,8 @@ let onAuth = null
 export function setAuthHandler(fn) { onAuth = fn }
 
 // Состояние связи с сервером: экран показывает спокойную полосу «Нет связи с сервером» вместо технической ошибки.
-import { reactive } from 'vue'
-export const net = reactive({ offline: false, since: null, lastOk: null, server: false })
+import { net, unifiedAndroid, sessionGeneration, lockSession, offlineRead } from './androidSnapshot'
+export { net }
 
 function markOk() { net.offline = false; net.server = false; net.since = null; net.lastOk = Date.now() }
 function markDown(server) {
@@ -18,6 +18,45 @@ function markDown(server) {
 }
 
 async function request(method, url, body, signal) {
+  if (!unifiedAndroid) return send(method, url, body, signal)
+  const generation = sessionGeneration()
+  const reading = method === 'GET'
+  const config = url === '/api/config'
+  if (reading && net.offline && !config) {
+    const local = offlineRead(url)
+    if (local != null) return local
+  }
+  // Ограничиваем и ожидание заголовков, и чтение ответа. Записи никогда не дублируем.
+  const controller = reading && !signal ? new AbortController() : null
+  const timer = controller && setTimeout(() => controller.abort(), 8000)
+  try {
+    const result = await send(method, url, body, controller?.signal || signal)
+    if (generation !== sessionGeneration()) throw Object.assign(new Error('auth_required'), { auth: true })
+    if (config && Array.isArray(result?.people) && Array.isArray(result?.calendars)) {
+      lockSession(false)
+      markOk()
+    }
+    if ((url.startsWith('/api/sessions/') && result?.was_current)
+        || (url === '/api/sessions/revoke-all' && !body.keep_current)) {
+      lockSession(true)
+      onAuth?.()
+    }
+    return result
+  } catch (error) {
+    if (signal?.aborted || error.auth || (!error.offline && !controller?.signal.aborted)) throw error
+    markDown(net.server)
+    if (reading) {
+      const local = offlineRead(url)
+      if (local != null) return local
+    }
+    if (controller?.signal.aborted) throw Object.assign(new Error('Нет связи с сервером'), { offline: true })
+    throw error
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+async function send(method, url, body, signal) {
   const headers = {}
   if (body) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-Client-Id'] = CLIENT_ID
@@ -29,6 +68,7 @@ async function request(method, url, body, signal) {
       body: body ? JSON.stringify(body) : undefined,
       signal,
       credentials: 'same-origin',
+      ...(unifiedAndroid ? { cache: 'no-store' } : {}),
     })
   } catch (e) {
     if (signal?.aborted) throw e
@@ -44,9 +84,12 @@ async function request(method, url, body, signal) {
     throw err
   }
   // Ответ из офлайн-кэша (sw.js): данные показываем, но честно говорим, что связи нет.
-  if (res.headers.get('X-HH-Cached')) markDown(false)
-  else markOk()
+  if (res.headers.get('X-HH-Cached')) {
+    if (unifiedAndroid) throw Object.assign(new Error('Нет связи с сервером'), { offline: true })
+    markDown(false)
+  } else if (!unifiedAndroid || !net.offline) markOk()
   if (res.status === 401) {
+    lockSession(true)
     try { navigator.serviceWorker?.controller?.postMessage('forget') } catch { /* нет офлайн-кэша */ }
     const err = new Error('auth_required')
     err.auth = true

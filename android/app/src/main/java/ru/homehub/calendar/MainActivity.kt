@@ -4,6 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.webkit.WebResourceResponse
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -57,7 +61,7 @@ class AppBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun openOfflineEvents() = activity.runOnUiThread {
-        activity.startActivity(Intent(activity, OfflineEventsActivity::class.java))
+        if (activity.mayReadSnapshot()) activity.startActivity(Intent(activity, OfflineEventsActivity::class.java))
     }
 
     @JavascriptInterface
@@ -127,19 +131,51 @@ class AppBridge(private val activity: MainActivity) {
         return JSONObject().put("connected", p.cloudUrl != null).put("source", p.dataSource).put("last_ok", p.lastOk).toString()
     }
 
-    // ----- офлайн-экран (вне дома): данные из облачного снимка и очередь команд -----
+    // Снимок и обе очереди доступны только текущему подключению.
     @JavascriptInterface
-    fun getSnapshot(): String = Outbox.snapshot(activity)?.let { Prefs(activity).filterSnapshot(it) } ?: ""
+    fun unifiedScope(): String = activity.connectionScope()
 
     @JavascriptInterface
-    fun getPending(): String = Outbox.pending(activity).toString()
+    fun isSessionLocked(): Boolean = !activity.mayReadSnapshot()
 
-    /** Принимает команду (JSON), кладёт в очередь, сразу отправляет в облако. Возвращает id. */
     @JavascriptInterface
-    fun queueOp(json: String): String {
-        val id = Outbox.add(activity, JSONObject(json))
-        Widgets.refreshNow(activity)
-        return id
+    fun setSessionLocked(locked: Boolean) {
+        synchronized(Outbox) {
+            val prefs = Prefs(activity)
+            if (activity.connectionScope() == prefs.cacheScope) prefs.sessionLocked = locked
+        }
+    }
+
+    @JavascriptInterface
+    fun getSnapshot(): String = synchronized(Outbox) {
+        if (!activity.mayReadSnapshot()) return@synchronized ""
+        Outbox.snapshot(activity)?.let { Prefs(activity).filterSnapshot(it) } ?: ""
+    }
+
+    @JavascriptInterface
+    fun eventQueueCount(): Int {
+        if (!activity.mayReadSnapshot()) return 0
+        val family = Outbox.snapshot(activity)?.let { JSONObject(it).optString("offline_scope") }
+        return if (family.isNullOrBlank()) 0 else OfflineEvents.entries(activity, family).size
+    }
+
+    @JavascriptInterface
+    fun getPending(): String = synchronized(Outbox) {
+        if (activity.mayReadSnapshot()) Outbox.pending(activity).toString() else "[]"
+    }
+
+    @JavascriptInterface
+    fun canQueueCloud(): Boolean {
+        val p = Prefs(activity)
+        return activity.mayReadSnapshot() && !p.cloudToken.isNullOrBlank() && !p.cloudKey.isNullOrBlank()
+    }
+
+    @JavascriptInterface
+    fun queueOp(json: String): String = synchronized(Outbox) {
+        if (!canQueueCloud()) return@synchronized ""
+        val op = JSONObject(json)
+        if (op.optString("type") !in setOf("escort", "item_add", "item_done", "item_delete", "event_quick")) return@synchronized ""
+        Outbox.add(activity, op)
     }
 
     @JavascriptInterface
@@ -151,10 +187,6 @@ class AppBridge(private val activity: MainActivity) {
         val p = Prefs(activity)
         return org.json.JSONObject().put("ok", p.lastOk).put("error", p.lastError ?: "").put("source", p.dataSource).toString()
     }
-
-    /** Проверить, не появился ли дом в сети, и если да — открыть обычный интерфейс. */
-    @JavascriptInterface
-    fun retryHome() = activity.runOnUiThread { activity.tryHome(true) }
 
     @JavascriptInterface
     fun testNotification() {
@@ -194,7 +226,7 @@ class AppBridge(private val activity: MainActivity) {
     fun startVoice() = activity.runOnUiThread { activity.startVoice() }
 }
 
-/** Основной экран: веб-интерфейс календаря с сервера в домашней сети. */
+/** Основной экран календаря из APK. Данные приходят с сервера или из снимка. */
 private const val REQ_FILE = 41
 private const val REQ_VOICE = 42
 
@@ -220,10 +252,13 @@ class MainActivity : Activity() {
 
     private lateinit var connection: String
     private var server: String? = null
-    /** Адрес, который сейчас открыт в WebView: домашний или публичный. */
+    fun connectionScope() = connection
+    fun mayReadSnapshot(): Boolean = Prefs(this).let { it.cacheScope == connection && !it.sessionLocked }
+
+    private lateinit var shell: CalendarShell
     @Volatile var filterScope: String? = null
         private set
-    private var active: String? = null
+
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -232,7 +267,10 @@ class MainActivity : Activity() {
         server = Prefs(this).primary
         if (server == null) { openSetup(); finish(); return }
 
+        shell = CalendarShell(assets, server!!)
         web = WebView(this).apply {
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.userAgentString = settings.userAgentString + " HomeHubApp/" + BuildConfig.VERSION_NAME
@@ -263,6 +301,9 @@ class MainActivity : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    if (request.method == "GET") shell.resource(request.url) else null
+
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) showError()
                 }
@@ -281,9 +322,7 @@ class MainActivity : Activity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val u = request.url
                     // Внешние ссылки (карты, сайты) — в браузер; свои страницы — здесь.
-                    return if (listOfNotNull(server, active).any { base ->
-                        Uri.parse(base).let { it.scheme == u.scheme && it.authority == u.authority }
-                    }) false
+                    return if (shell.sameOrigin(u)) false
                     else { startActivity(Intent(Intent.ACTION_VIEW, u)); true }
                 }
             }
@@ -304,7 +343,8 @@ class MainActivity : Activity() {
             addView(web); addView(errorView); padForSystemBars()
         })
         if (savedInstanceState == null) takeShortcut(intent)
-        showOffline()
+        getSharedPreferences("homehub", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(snapshotListener)
+        runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkListener) }
         load()
         Widgets.schedule(this)
         Reminders.schedule(this)
@@ -317,7 +357,10 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (::web.isInitialized && connection == Prefs(this).cacheScope) {
             takeShortcut(intent)
-            if (shortcut.isNotEmpty()) load() else web.reload()
+            if (shortcut.isNotEmpty()) load() else {
+                signal("snapshot")
+                signal("online")
+            }
         }
     }
 
@@ -338,7 +381,10 @@ class MainActivity : Activity() {
         super.onResume()
         continueUpdateIfNeeded()
         if (reloadIfChanged()) return
-        if (offline && !firstResume) tryHome()
+        if (!firstResume) {
+            signal("snapshot")
+            signal("online")
+        }
         firstResume = false
     }
 
@@ -423,56 +469,44 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        getSharedPreferences("homehub", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(snapshotListener)
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkListener) }
         scope.cancel()
         super.onDestroy()
     }
 
     fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
 
+    private fun signal(name: String) = runOnUiThread {
+        if (!isDestroyed && !isFinishing && ::web.isInitialized && !reloadIfChanged()) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('homehub:$name'))", null)
+        }
+    }
+
+    private val snapshotListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "last_ok") signal("snapshot")
+    }
+
+    private val networkListener = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            signal("online")
+        }
+    }
+
     private fun load() {
         errorView.visibility = View.GONE
         web.visibility = View.VISIBLE
-        val base = server!!
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { Api.probe(base, 2500) != null }
-            if (reloadIfChanged()) return@launch
-            if (!ok && (offline || showOffline())) return@launch
-            offline = false
-            active = base
-            web.loadUrl("$active/$shortcut")
-            shortcut = ""
-        }
-    }
-
-    /** Режим «вне дома»: показываем облачный снимок, если он есть и подключён. */
-    private var offline = false
-
-    private fun showOffline(): Boolean {
-        if (Outbox.snapshot(this) == null) return false
-        offline = true
-        errorView.visibility = View.GONE
-        web.visibility = View.VISIBLE
-        web.loadUrl("file:///android_asset/offline/index.html")
-        Widgets.refreshNow(this)
-        return true
-    }
-
-    /** Если дом снова доступен — вернуться к обычному интерфейсу. */
-    fun tryHome(force: Boolean = false) {
-        val base = server ?: return
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { Api.probe(base, 2500) != null }
-            if (ok) { offline = false; load() }
-            else if (force) Toast.makeText(this@MainActivity, "Сервер по-прежнему не отвечает", Toast.LENGTH_SHORT).show()
-        }
+        val base = server!!.trimEnd('/') + "/" + shortcut
+        shortcut = ""
+        filterScope = connection.takeIf { server == Prefs.VPS }
+        // Не ждём /api/health. Даже при холодном старте все экраны живут в APK.
+        web.loadDataWithBaseURL(base, shell.index(), "text/html", "UTF-8", base)
     }
 
     private fun showError() {
-        if (showOffline()) return
         web.visibility = View.INVISIBLE
         errorView.visibility = View.VISIBLE
-        errorText.text = "Календарь ${server?.removePrefix("http://")?.removePrefix("https://")} не отвечает.\n" +
-            "Приложение работает в домашней Wi-Fi сети — проверьте подключение."
+        errorText.text = "Не удалось открыть календарь. Проверьте адрес сервера и повторите попытку."
     }
 
     private fun button(text: String, onClick: () -> Unit) = TextView(this).apply {

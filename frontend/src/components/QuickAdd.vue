@@ -1,6 +1,6 @@
 <template>
   <Sheet :open="state.quickAdd" title="Добавить фразой" label="Добавить фразой" :dismissible="!busy" @close="close">
-    <label for="qa-text" class="qa-label">Событие, дело или покупка</label>
+    <label for="qa-text" class="qa-label">{{ offline ? 'Событие с датой. Дела и покупки добавляйте в «Списках».' : 'Событие, дело или покупка' }}</label>
     <form class="qa" @submit.prevent="go">
       <input id="qa-text" ref="input" v-model="text" class="field"
              aria-label="Быстро добавить" autocomplete="off" enterkeyhint="go" />
@@ -28,10 +28,12 @@
 // Тип записи определяет сервер по фразе.
 import { computed, nextTick, ref, watch } from 'vue'
 import { state, quickAdd, newEvent, setView, writableCalendars, personById } from '../lib/store'
-import { api } from '../lib/api'
+import { api, net } from '../lib/api'
+import { unifiedAndroid } from '../lib/androidSnapshot'
 import Sheet from './Sheet.vue'
 import MicButton from './MicButton.vue'
 
+const offline = computed(() => unifiedAndroid && net.offline)
 const text = ref('')
 const busy = ref(false)
 const error = ref('')

@@ -90,11 +90,71 @@ class AppOnDeviceTest {
     }
 
     @Test
-    fun offlineScreenAssetsPresent() {
-        val names = ctx.assets.list("offline")!!.toSet()
-        assertTrue("нет офлайн-экрана: $names", "index.html" in names && "app.js" in names)
-        val js = ctx.assets.open("offline/app.js").bufferedReader().readText()
-        assertTrue("офлайн-экран не знает «не идёт»", "absent" in js)
+    fun shellLoadsOnlyBundledResources() {
+        val shell = CalendarShell(ctx.assets, Prefs.VPS)
+        val html = shell.index()
+        assertTrue("основной экран не упакован", "/__hh_android/assets/index-" in html)
+        assertTrue("при запуске не должны загружаться внешние шрифты", "googleapis" !in html)
+        val files = ctx.assets.list("calendar/assets")!!.toList()
+        assertTrue(files.any { it.startsWith("CalendarView-") })
+        for (file in files) {
+            val url = android.net.Uri.parse(Prefs.VPS + "/__hh_android/assets/" + file)
+            val response = shell.resource(url)!!
+            assertEquals(200, response.statusCode)
+            response.data.use { assertTrue(it.read() >= 0) }
+        }
+        assertEquals(null, shell.resource(android.net.Uri.parse(Prefs.VPS + "/api/config")))
+        assertEquals(null, shell.resource(android.net.Uri.parse("https://example.org/__hh_android/assets/x.js")))
+        assertEquals(404, shell.resource(android.net.Uri.parse(Prefs.VPS + "/__hh_android/../index.html"))!!.statusCode)
+    }
+
+    @Test
+    fun coldStartWithoutServerStillShowsMainCalendar() {
+        // Только локальный отказ соединения, без подключения к семейному серверу.
+        val sp = ctx.getSharedPreferences("homehub", Context.MODE_PRIVATE)
+        val old = sp.all
+        val file = java.io.File(ctx.filesDir, "snapshot.json")
+        val backup = if (file.exists()) file.readBytes() else null
+        try {
+            sp.edit().clear().putBoolean("widget_offered", true).putString("server", "http://127.0.0.1:1").commit()
+            val today = java.time.LocalDate.now()
+            val demo = """{"range_start":"${today}T00:00:00","range_end":"${today.plusDays(8)}T00:00:00",
+                "generated":"${today}T08:00:00","people":[{"id":"a","name":"Демо","color":"#4070ff"}],
+                "calendars":[],"events":[{"id":"demo","uid":"demo","title":"Проверка снимка",
+                "start":"$today","end":"${today.plusDays(1)}","people":["a"],"all_day":true}],
+                "applied":[],"lists":[]}"""
+            Outbox.saveSnapshot(ctx, demo)
+            ActivityScenario.launch<MainActivity>(Intent(ctx, MainActivity::class.java)).use { scenario ->
+                val ready = java.util.concurrent.CountDownLatch(1)
+                repeat(60) {
+                    if (ready.count > 0) {
+                        scenario.onActivity { activity ->
+                            val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+                            val web = (content.getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.webkit.WebView
+                            web.evaluateJavascript("""document.body.innerText.includes('Календарь') &&
+                                document.body.innerText.includes('Проверка снимка') &&
+                                !document.body.innerText.includes('Вне дома')""") { result ->
+                                if (result == "true") ready.countDown()
+                            }
+                        }
+                        ready.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                }
+                assertEquals("без сети не отрисован основной интерфейс со снимком", 0L, ready.count)
+            }
+        } finally {
+            if (backup == null) file.delete() else file.writeBytes(backup)
+            val edit = sp.edit().clear()
+            for ((k,v) in old) when (v) {
+                is String -> edit.putString(k,v)
+                is Boolean -> edit.putBoolean(k,v)
+                is Int -> edit.putInt(k,v)
+                is Long -> edit.putLong(k,v)
+                is Float -> edit.putFloat(k,v)
+                is Set<*> -> edit.putStringSet(k,v.filterIsInstance<String>().toSet())
+            }
+            edit.commit()
+        }
     }
 
     @Test

@@ -33,13 +33,15 @@
         <span class="tm" v-if="e.all_day">весь день</span>
         <span class="tm" v-else><b>{{ hm(e.start) }}</b><span>{{ hm(e.end) }}</span></span>
       </li>
-      <li v-if="!dayEvents.length && !loaded" class="none"><Skeleton :rows="2" /></li>
+      <li v-if="!dayEvents.length && !coveredDay(state.cursor)" class="none">На эту дату нет сохранённых данных.</li>
+      <li v-else-if="!dayEvents.length && !loaded" class="none"><Skeleton :rows="2" /></li>
       <li v-else-if="!dayEvents.length" class="none">В этот день свободно<template v-if="nextInMonth"> — ближайшее {{ nextInMonth }}</template></li>
     </ul>
   </div>
 </template>
 
 <script setup>
+import { coveredDay } from '../lib/androidSnapshot'
 import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed } from 'vue'

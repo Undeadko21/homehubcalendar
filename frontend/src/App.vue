@@ -1,9 +1,13 @@
 <template>
   <div class="app" :class="{ kiosk: state.kiosk, night }">
-    <LoginScreen v-if="state.needLogin" />
+    <template v-if="state.needLogin">
+      <LoginScreen />
+      <button v-if="unifiedAndroid" class="btn switch-server" @click="changeServer">Сменить сервер</button>
+    </template>
     <div v-else-if="!state.config" class="boot">
       <p v-if="state.error">Сервер недоступен: {{ state.error }}. <button class="btn" @click="loadConfig">Повторить</button></p>
       <p v-else class="faint">Загружаю календарь…</p>
+      <button v-if="unifiedAndroid && state.error" class="btn" @click="changeServer">Сменить сервер</button>
     </div>
     <template v-else>
       <!-- Боковая панель (компьютер) -->
@@ -74,7 +78,18 @@
         </div>
 
         <!-- Нет связи: спокойная полоса, данные остаются на экране -->
-        <div v-if="net.offline && !state.kiosk" class="netbar" role="status">
+        <div v-if="unifiedAndroid && !state.kiosk && (net.offline || saved.commands || saved.events)" class="connection" role="status">
+          <button class="connection-info" :aria-expanded="connectionDetails" @click="connectionDetails = !connectionDetails">
+            <span v-if="net.offline">Офлайн{{ snapshotTime ? ' · ' + snapshotTime : '' }}</span>
+            <span v-if="saved.commands || saved.events">В очереди · {{ saved.commands + saved.events }}</span>
+            <span aria-hidden="true">⌄</span>
+          </button>
+          <button class="btn sm" :disabled="retrying" aria-label="Повторить подключение" @click="retry">{{ retrying ? '…' : 'Повторить' }}</button>
+          <small v-if="net.offline && navigable && (connectionDetails || state.view !== 'today' || !coveredDay(state.cursor))">{{ snapshotRange }}</small>
+          <small v-if="connectionDetails && saved.commands">Ждут подтверждения сервера · {{ saved.commands }}</small>
+          <button v-if="connectionDetails && (net.offline || saved.events)" class="btn sm" @click="openQueue">Офлайн-события · {{ saved.events }}</button>
+        </div>
+        <div v-else-if="net.offline && !state.kiosk" class="netbar" role="status">
           <span class="nb-ico" aria-hidden="true"><Ico name="warn" /></span>
           <span class="nb-txt">
             <strong>{{ net.server ? 'Сервер календаря не отвечает' : 'Нет связи с сервером' }}</strong>
@@ -172,8 +187,9 @@
 <script setup>
 import Ico from './components/Ico.vue'
 import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { androidApp, state, loadConfig, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, openQuickEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
+import { androidApp, state, loadConfig, refreshSavedData, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, openQuickEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
 import { api, net } from './lib/api'
+import { unifiedAndroid, readSnapshot, saved, snapshotConfig, coveredDay } from './lib/androidSnapshot'
 import { haptic } from './lib/haptic'
 import { addDays, startOfWeek, relativeDayName, cap } from './lib/dates'
 import EventDialog from './components/EventDialog.vue'
@@ -260,7 +276,8 @@ const syncing = ref(false)
 const night = ref(false)
 const canCreateEvent = computed(() => writableCalendars().length > 0)
 function addFromToolbar() {
-  if (canCreateEvent.value) newEvent()
+  if (unifiedAndroid && net.offline) openQueue()
+  else if (canCreateEvent.value) newEvent()
   else state.quickAdd = true
 }
 
@@ -290,10 +307,41 @@ function jump(days) {
 const retrying = ref(false)
 const showDetails = ref(false)
 const savedText = computed(() => net.lastOk ? new Date(net.lastOk).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '')
+const openQueue = () => window.HomeHubApp.openOfflineEvents()
+const changeServer = () => window.HomeHubApp.changeServer()
+const connectionDetails = ref(false)
+const timeFormat = { hour: '2-digit', minute: '2-digit' }
+const snapshotTime = computed(() => {
+  if (!saved.generated) return ''
+  const date = new Date(saved.generated)
+  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString('ru-RU', timeFormat)
+    : date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+})
+const snapshotRange = computed(() => {
+  if (!saved.start || !saved.end) return 'Расписание может быть неполным'
+  if (state.view === 'today' && !coveredDay(state.cursor)) return 'Данные за этот день могут быть неполными'
+  const short = (day) => day.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+  return 'Сохранено ' + short(new Date(saved.start)) + '–' + short(new Date(Date.parse(saved.end) - 1))
+})
+
+function updateSaved(event) {
+  const count = saved.commands + saved.events
+  readSnapshot()
+  if (state.needLogin) return
+  // Уведомление об обновлении снимка не должно вызывать повторный запуск виджетов.
+  if (net.offline || event.type === 'homehub:pending' || count !== saved.commands + saved.events) {
+    if (net.offline && !state.config) state.config = snapshotConfig()
+    refreshSavedData()
+  }
+}
+function reconnect() {
+  if (document.hidden || retrying.value || state.needLogin || !net.offline) return
+  retry()
+}
 async function retry() {
   retrying.value = true
   try { await reload() } catch { /* полоса останется */ } finally { retrying.value = false }
-  if (!net.offline) toast('Связь восстановлена')
+  if (!net.offline && !state.needLogin) toast('Связь восстановлена')
 }
 // Техническую строку — в понятную фразу; подробности по кнопке «Детали».
 function friendly(msg) {
@@ -439,6 +487,14 @@ watch(mainEl, (el) => {
   if (el && !el.__swipe) { el.__swipe = true; attachDaySwipe(el, { enabled: () => !state.kiosk && SWIPE_VIEWS.includes(state.view), go: shift }) }
 }, { immediate: true, flush: 'post' })
 onMounted(async () => {
+  if (unifiedAndroid) {
+    window.addEventListener('homehub:pending', updateSaved)
+    window.addEventListener('homehub:snapshot', updateSaved)
+    window.addEventListener('homehub:online', reconnect)
+    window.addEventListener('online', reconnect)
+    document.addEventListener('visibilitychange', reconnect)
+    timers.push(setInterval(reconnect, 30000))
+  }
   if (navigator.userAgent.includes('HomeHubApp/') && navigator.userAgent.includes('(Mac)')) {
     window.homeHubQuickEvent = openQuickEvent
   }
@@ -490,6 +546,13 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
+  if (unifiedAndroid) {
+    window.removeEventListener('homehub:pending', updateSaved)
+    window.removeEventListener('homehub:snapshot', updateSaved)
+    window.removeEventListener('homehub:online', reconnect)
+    window.removeEventListener('online', reconnect)
+    document.removeEventListener('visibilitychange', reconnect)
+  }
   if (window.homeHubQuickEvent === openQuickEvent) delete window.homeHubQuickEvent
   timers.forEach(clearInterval); ro?.disconnect()
   window.removeEventListener('scroll', onScrollBar)
@@ -558,6 +621,18 @@ onUnmounted(() => {
 .t-btn { all: unset; cursor: pointer; display: inline; border-radius: 8px; }
 .t-btn:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
 .t-chev { font-size: .5em; color: var(--tint); margin-left: 6px; vertical-align: .35em; }
+.switch-server { display: block; margin: 0 auto; }
+.connection {
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; margin: 4px 12px; padding: 0 10px;
+  min-height: 36px; border-radius: 10px; font-size: 13px;
+  background: color-mix(in srgb, #ff9500 10%, var(--surface));
+}
+.connection-info { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 2px 8px; background: none; color: inherit; border: 0; padding: 0; font: inherit; min-height: 40px; }
+.connection .btn { flex: 0 0 auto; font-size: 13px; padding: 0 3px; min-height: 40px; }
+@media (max-width: 349px) {
+  .connection-info { font-size: 12px; column-gap: 5px; }
+}
+.connection small { flex-basis: 100%; padding-bottom: 5px; color: var(--ink-2); font-size: 12px; }
 .netbar {
   display: flex; align-items: center; gap: 12px; margin: 10px 20px 0; padding: 10px 12px 10px 14px; border-radius: 12px;
   background: color-mix(in srgb, #ff9500 14%, var(--surface)); border: .5px solid color-mix(in srgb, #ff9500 40%, var(--line));

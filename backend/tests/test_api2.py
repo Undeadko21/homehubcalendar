@@ -682,3 +682,16 @@ def test_vps_db_copy_endpoint_and_problems(api):
     assert any("старше" in p for p in access.problems(api.core.db))
     access.save_report(api.core.db, {"disk_pct": 10, "agent": "1"}, None)    # старый агент — про копии не ругаемся
     assert not [p for p in access.problems(api.core.db) if "копи" in p]
+
+
+def test_delayed_quick_event_keeps_input_day(api, monkeypatch):
+    from datetime import datetime, timedelta
+    core = api.core
+    now = datetime.now(core.tz)
+    sent = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(minutes=5)
+    starts = []
+    monkeypatch.setattr(core, "_create_event", lambda cal, title, start, *rest: starts.append(start))
+    op = {"id": "midnight", "type": "event_quick", "text": "Врач завтра в 18:00", "t": int(sent.timestamp() * 1000)}
+    assert core.apply_cloud_ops([op]) == ["midnight"]
+    assert core.apply_cloud_ops([op]) == []
+    assert len(starts) == 1 and starts[0].date() == now.date() and starts[0].hour == 18

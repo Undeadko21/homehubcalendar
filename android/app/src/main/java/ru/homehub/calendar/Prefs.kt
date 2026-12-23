@@ -41,6 +41,10 @@ class Prefs(context: Context) {
         }
     }
 
+    var sessionLocked: Boolean
+        get() = sp.getBoolean("session_locked_$cacheScope", false)
+        set(value) = sp.edit().putBoolean("session_locked_$cacheScope", value).apply()
+
     var hidden: String?
         get() = sp.getString("hidden_$cacheScope", null)
         set(value) = sp.edit().putString("hidden_$cacheScope", value).apply()
