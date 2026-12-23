@@ -9,10 +9,14 @@
         {{ dayLabel }}<br />
         <span class="time">{{ formatEventTime(e) }}</span>
         <span v-if="e.recurring" class="tag">повторяется</span>
-        <span v-if="e.tentative" class="tag">под вопросом</span>
+        <span v-if="e.tentative" class="tag">предварительно</span>
         <template v-if="e.location"><br /><a :href="mapUrl" target="_blank" rel="noopener" class="where-top"><Ico name="pin" /> {{ e.location }}</a></template>
       </p>
 
+      <p v-if="e.tentative_busy === false || e.tentative_remind === false" class="hint">
+        <span v-if="e.tentative_busy === false">Не занимает время при поиске свободных окон. </span>
+        <span v-if="e.tentative_remind === false">Напоминания об этой встрече отключены.</span>
+      </p>
       <p v-if="writeStatus" class="hint" :class="{ warn: writeStatus !== 'sent' }" role="status">
         <template v-if="writeStatus === 'sent'">Последняя правка отправлена в Яндекс.</template>
         <template v-else-if="writeStatus === 'pending'">

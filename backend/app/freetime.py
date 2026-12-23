@@ -30,7 +30,9 @@ def find_free(events: list[dict], people: list[str], start: date, end: date, tz:
     for e in events:
         if e.get("duty"):
             continue  # поездки учитываются ниже через duty_intervals
-        who = [p for p in e["people"] if p in wanted]
+        if e.get("tentative_busy") is False:
+            continue
+        who = [p for p in e["people"] if p in wanted and p not in e.get("tentative_free_people", ())]
         if not who:
             continue
         if e["all_day"]:

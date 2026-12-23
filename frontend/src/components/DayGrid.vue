@@ -42,7 +42,7 @@
               </div>
               <button
                 v-for="b in col.blocks" :key="b.e.id"
-                class="blk" :class="[{ absent: b.e.absent, 'has-chip': tripIssue(b.e, now), past: b.past, now: b.current, private: b.e.private, short: b.h < 34, 'duty-style': b.e.duty }, b.e.escort_issue ? 'esc-' + b.e.escort_issue : '']"
+                class="blk" :class="[{ 'is-tentative': b.e.tentative, absent: b.e.absent, 'has-chip': tripIssue(b.e, now), past: b.past, now: b.current, private: b.e.private, short: b.h < 34, 'duty-style': b.e.duty }, b.e.escort_issue ? 'esc-' + b.e.escort_issue : '']"
                 :style="{ top: b.y + 'px', height: b.h + 'px', left: b.left + '%', width: b.width + '%' }"
                 :title="`${b.e.title}, ${b.time}`"
                 @click="openEvent(b.e)"
@@ -50,7 +50,7 @@
               >
                 <span v-if="tripIssue(b.e, now)" class="trip-chip" :class="b.e.escort_issue" role="button" :aria-label="chipLabel(b.e)" :title="chipLabel(b.e)"
                       @click.stop="openDriverPick(b.e)" @pointerdown.stop><Ico name="car" />{{ b.e.escort_issue === 'conflict' ? '!' : '?' }}</span>
-                <span class="t">{{ titleWithIcon(b.e) }}</span>
+                <span class="t"><span v-if="b.e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(b.e) }}</span>
                 <span class="tm">{{ b.time }}<template v-if="b.e.location && b.h >= 52">, {{ b.e.location }}</template></span>
                 <EscortBadge v-if="b.e.escort && b.h >= 64" :e="b.e" class="esc" />
                 <i v-if="canMove(b.e)" class="rz" aria-hidden="true" @pointerdown.stop="resize($event, b.e)"></i>
@@ -59,7 +59,7 @@
             <!-- Общие события: один блок через колонки всех участников -->
             <button
               v-for="s in spans" :key="s.key"
-              class="blk span" :class="[{ absent: s.e.absent, 'has-chip': tripIssue(s.e, now), shared: s.people.length > 1 && !s.e.duty, past: s.past, now: s.current, private: s.e.private, short: s.h < 34, 'duty-style': s.e.duty }, s.e.escort_issue ? 'esc-' + s.e.escort_issue : '']"
+              class="blk span" :class="[{ 'is-tentative': s.e.tentative, absent: s.e.absent, 'has-chip': tripIssue(s.e, now), shared: s.people.length > 1 && !s.e.duty, past: s.past, now: s.current, private: s.e.private, short: s.h < 34, 'duty-style': s.e.duty }, s.e.escort_issue ? 'esc-' + s.e.escort_issue : '']"
               :style="{ '--c': s.color, top: s.y + 'px', height: s.h + 'px', left: `calc(${s.c0} * 100% / ${columns.length})`, width: `calc(${s.c1 - s.c0 + 1} * 100% / ${columns.length} - 4px)` }"
               :title="`${s.e.title}, ${s.time}`"
               @click="openEvent(s.e)"
@@ -69,7 +69,7 @@
                     @click.stop="openDriverPick(s.e)" @pointerdown.stop><Ico name="car" />{{ s.e.escort_issue === 'conflict' ? '!' : '?' }}</span>
               <span class="t">
                 <span class="dots" aria-hidden="true"><i v-for="pid in s.people" :key="pid" :style="{ '--c': colorOf(pid) }"></i></span>
-                {{ titleWithIcon(s.e) }}
+                <span v-if="s.e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(s.e) }}
               </span>
               <span class="tm">{{ s.time }}<template v-if="s.e.location && s.h >= 52">, {{ s.e.location }}</template></span>
               <EscortBadge v-if="s.e.escort && s.h >= 64" :e="s.e" class="esc" />

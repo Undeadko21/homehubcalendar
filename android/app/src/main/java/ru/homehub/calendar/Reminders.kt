@@ -189,7 +189,7 @@ object Reminders {
         for (k in 0 until items.length()) {
             val r = items.getJSONObject(k)
             val id = r.getString("id")
-            if (id in shown) continue
+            if (id in shown || !r.optBoolean("tentative_remind", true)) continue
             val at: Long? = if (r.optString("kind") == "duty") {
                 if (wanted.isNotEmpty()) {
                     val who = r.optJSONArray("people")

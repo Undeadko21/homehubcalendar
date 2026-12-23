@@ -8,7 +8,7 @@ import threading
 from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import absences, changes, escorts, live, offline, routing, school
+from . import absences, changes, escorts, live, offline, outlook, routing, school
 from .db import Database
 from .expand import expand_ics
 
@@ -212,9 +212,10 @@ class EventService:
         return result
 
     def _compose(self, start: datetime, end: datetime, track: bool = False) -> list[dict]:
-        wide = self._build(start, end, cache=track)
+        hidden_outlook: set[tuple[str, str]] = set()
+        wide = self._build(start, end, cache=track, hidden_outlook=hidden_outlook)
         if track:
-            self._track_changes(wide)
+            self._track_changes(wide, hidden_outlook)
         hide = school.hidden_filter(self.db)   # во время каникул школьные события не показываем
         if hide:
             wide = [e for e in wide if not hide(e)]
@@ -240,7 +241,7 @@ class EventService:
         wide.sort(key=lambda e: (e["start"][:10], not e["all_day"], e["start"], e["title"]))
         return wide
 
-    def _track_changes(self, built: list[dict]) -> None:
+    def _track_changes(self, built: list[dict], hidden_outlook=frozenset()) -> None:
         """Сравнить сборку окна с прошлой и записать изменения (до фильтров каникул/«болеет»/поездок)."""
         snap = [{k: e.get(k) for k in ("id", "uid", "start", "end", "title", "location", "all_day", "people", "calendars",
                                         "private", "duty")}
@@ -250,7 +251,14 @@ class EventService:
         # это настройки, а не изменения событий: такая сборка становится новой точкой отсчёта.
         meta = (frozenset(c["key"] for c in cals if not c.get("hidden")),
                 frozenset(c["key"] for c in cals if c.get("private")),
+                frozenset(c["key"] for c in cals if c["remote_id"] == "feed"
+                          and outlook.options(self.db, c["key"])["mode"] == "hide"),
                 frozenset(p["id"] for p in self.db.list_people() if not p.get("hidden")))
+        prev_hidden = getattr(self, "_hidden_outlook", set())
+        # Другая копия той же встречи остаётся видимой и участвует в журнале.
+        if hidden_outlook:
+            hidden_outlook = hidden_outlook.difference((e["uid"], e["start"]) for e in snap)
+        self._hidden_outlook = hidden_outlook
         prev, self._diff_base = self._diff_base, snap
         prev_meta, self._diff_meta = getattr(self, "_diff_meta", None), meta
         # Первая сборка; всё пропало (сбой загрузки); с пустой ленты сразу пачка (первая загрузка календарей
@@ -258,6 +266,11 @@ class EventService:
         if prev is None or not snap or (not prev and len(snap) > changes.MASS) or prev_meta != meta:
             return
         try:
+            # Переход BUSY ↔ TENTATIVE при скрытии не означает отмену или создание.
+            hidden = hidden_outlook | prev_hidden
+            if hidden:
+                prev = [e for e in prev if (e["uid"], e["start"]) not in hidden]
+                snap = [e for e in snap if (e["uid"], e["start"]) not in hidden]
             found = changes.diff(prev, snap, datetime.now(self.tz))
             if found:
                 names = {c["key"]: c.get("name") or c["key"] for c in self.db.list_calendars()}
@@ -312,7 +325,8 @@ class EventService:
             return evs
         return [e for e in evs if not e.get("duty")]
 
-    def _build(self, start: datetime, end: datetime, cache: bool = False) -> list[dict]:
+    def _build(self, start: datetime, end: datetime, cache: bool = False,
+               hidden_outlook: set[tuple[str, str]] | None = None) -> list[dict]:
         people = {p["id"]: p for p in self.db.list_people()}
         raw: list[dict] = []
         overrides = self.db.event_people()
@@ -320,9 +334,17 @@ class EventService:
             if cal["hidden"]:
                 continue
             owners = [pid for pid in cal["people"] if pid in people]
+            pref = outlook.options(self.db, cal["key"]) if cal["remote_id"] == "feed" else None
             for ics in self.db.objects_for(cal["key"]):
                 for occ in expand_ics(ics, start, end, self.tz, cache=cache):
                     d = occ.to_dict()
+                    if d.pop("outlook_tentative") and pref:
+                        if pref["mode"] == "hide":
+                            if hidden_outlook is not None:
+                                hidden_outlook.add((d["uid"], d["start"]))
+                            continue
+                        d["_outlook"] = pref
+                        d["tentative"] = pref["mode"] == "highlight"
                     if not d.get("recurring") and offline.single(ics):
                         d["revision"] = offline.version(cal["key"], ics, overrides.get(d["uid"]))
                     d["calendar"] = cal["key"]
@@ -357,8 +379,9 @@ class EventService:
         merged: dict[str, dict] = {}
         for e in raw:
             k = _event_id("uid", e["uid"], e["start"])
-            merged.setdefault(k, {**e, "owners": [], "calendars": [], "uids": [], "_priv": []})
+            merged.setdefault(k, {**e, "owners": [], "calendars": [], "uids": [], "_priv": [], "_copies": []})
             m = merged[k]
+            m["_copies"].append((e["owners"], e.get("_outlook"), e.get("tentative", False)))
             m["owners"] += e["owners"]
             m["calendars"].append(e["calendar"])
             m["uids"].append(e["uid"])
@@ -373,7 +396,7 @@ class EventService:
                     target = merged[by_sig[sig]]
                     if _PREFIX_RE.match(target["title"]) and not _PREFIX_RE.match(m["title"]):
                         target["title"] = m["title"]   # показываем название без «Fwd:» и т.п.
-                    for f in ("owners", "calendars", "uids", "_priv"):
+                    for f in ("owners", "calendars", "uids", "_priv", "_copies"):
                         target[f] += m[f]
                     del merged[k]
                 else:
@@ -395,6 +418,8 @@ class EventService:
                 continue  # событие только скрытых людей
             m["people"] = visible or [UNASSIGNED]
             m["people_override"] = override is not None
+            m.pop("_outlook", None)
+            outlook.combine(m, m.pop("_copies"))
 
             # Событие приватно, только если оно приватно во всех копиях.
             private = all(m.pop("_priv"))

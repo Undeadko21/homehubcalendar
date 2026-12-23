@@ -9,8 +9,9 @@
         <div v-for="{ e, active } in group.rows" :key="e.id" :class="{ active }" :style="{ '--stripe': eventColor(e) }">
           <button class="entry" @click="openEvent(e)">
             <span class="time">{{ formatEventTime(e) }}</span>
-            <span class="body">
+            <span class="body" :class="{ 'is-tentative': e.tentative }">
               <strong :class="{ absent: e.absent }">{{ titleWithIcon(e) }}</strong>
+              <small v-if="e.tentative">Предварительно</small>
               <small v-if="participants(e)">{{ participants(e) }}</small>
               <small v-if="e.location">{{ e.location }}</small>
               <EscortBadge v-if="e.escort" :e="e" />
@@ -61,6 +62,7 @@ h2 { font-size: 17px; margin: 0 4px 8px; }
 .entry { display: grid; grid-template-columns: 32% minmax(0, 1fr); align-items: start; padding: 14px 12px; overflow-wrap: anywhere; }
 .time { font-size: 14px; padding-right: 5px; font-variant-numeric: tabular-nums; line-height: 1.5; }
 .body { border-left: 3px solid var(--stripe); padding-left: 10px; display: grid; gap: 3px; }
+.body.is-tentative { --c: var(--stripe); border-left: 0; padding-left: 13px; background: var(--tentative-stripe) left / 5px 100% no-repeat; }
 .body strong { font-size: 16px; line-height: 1.35; }
 .body small { font-size: 14px; color: var(--ink-2); }
 .absent { text-decoration: line-through; }

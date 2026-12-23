@@ -260,7 +260,11 @@ def build(events: list[dict], birthdays_manual: list[dict], now: datetime, tz: Z
                 continue
             start = datetime.fromisoformat(e["start"])
             by_lead: dict[int, list[str]] = {}
+            if e.get("tentative_remind") is False:
+                continue
             for pid in e["people"]:
+                if pid in e.get("tentative_muted_people", ()):
+                    continue
                 for m in event_rules.get(pid, []):
                     by_lead.setdefault(m, []).append(pid)
             for m, who in by_lead.items():
@@ -283,7 +287,9 @@ def build(events: list[dict], birthdays_manual: list[dict], now: datetime, tz: Z
         for e in events:
             if not e["all_day"] or e.get("duty") or e.get("private") or e.get("absent") or AUTO_RE.search(e["title"]):
                 continue
-            who = [p for p in e["people"] if p in wanted_ad]
+            if e.get("tentative_remind") is False:
+                continue
+            who = [p for p in e["people"] if p in wanted_ad and p not in e.get("tentative_muted_people", ())]
             if not who or (people is not None and not (set(who) & people)):
                 continue
             day = datetime.fromisoformat(e["start"]).date()

@@ -152,11 +152,12 @@
         var p = P(s, e.people[0])
         var past = !e.all_day && new Date(e.end) < new Date()
         return h('button', { class: 'row', style: past ? 'opacity:.5' : '', onclick: function () { sel = e.duty ? e.duty.parent : e.id; scope = 'series'; render() } }, [
-          h('span', { class: 'bar', style: 'background:' + (e.color || (p ? p.color : '#888')) }),
+          h('span', { class: e.tentative ? 'bar tentative' : 'bar', style: 'background-color:' + (e.color || (p ? p.color : '#888')) }),
           h('span', { class: 'when', text: e.all_day ? 'весь день' : hm(e.start) + '\n' + hm(e.end) }),
           h('span', { class: 'main' }, [
             h('div', { class: 't', text: e.title }),
             h('div', { class: 's', text: (e.location ? e.location + ' · ' : '') + e.people.map(function (id) { return pname(s, id) }).join(', ') }),
+            e.tentative ? h('span', { class: 'tag', text: 'Предварительно' }) : null,
             escBadge(s, e), e._pending ? h('span', { class: 'tag pend', text: 'отправляется' }) : null
           ])
         ])
@@ -175,6 +176,7 @@
     box.textContent = ''
     box.appendChild(h('button', { class: 'close', text: 'Готово', onclick: function () { sel = null; render() } }))
     box.appendChild(h('h3', { text: e.title }))
+    if (e.tentative) box.appendChild(h('span', { class: 'tag', text: 'Предварительно' }))
     box.appendChild(h('p', { class: 'sub', text: dayLabel(e.start.slice(0, 10)) + (e.all_day ? ', весь день' : ', ' + hm(e.start) + '–' + hm(e.end)) + (e.location ? ' · ' + e.location : '') }))
     if (!e.escort) { box.appendChild(h('p', { class: 'sub', text: 'У этого события нет поездок. Для изменений откройте «Офлайн-события».' })); return }
     var x = e.escort

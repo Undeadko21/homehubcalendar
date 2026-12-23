@@ -19,7 +19,9 @@ HORIZON_DAYS = 7
 def _compact(e: dict, writable: set[str]) -> dict:
     """Событие для офлайн-экрана телефона: без описаний, ссылок и родительского события поездки."""
     out = {k: e[k] for k in ("id", "uid", "title", "start", "end", "all_day", "location", "people", "recurring",
-                             "escort", "escort_issue", "color", "absent", "calendars") if k in e}
+                             "escort", "escort_issue", "color", "absent", "calendars",
+                             "tentative", "tentative_busy", "tentative_remind", "tentative_free_people",
+                             "tentative_muted_people") if k in e}
     sources = e.get("calendars") or []
     if (len(sources) == 1 and sources[0] in writable and e.get("revision") and e.get("uid")
             and not any(e.get(k) for k in ("private", "duty", "recurring", "birthday"))):

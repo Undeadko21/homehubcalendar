@@ -204,3 +204,14 @@ def test_weekend_and_free():
     t = ask2("когда мы все свободны в субботу")
     assert t.startswith("Свободно у всех: в субботу с 08:00 до 10:00, с 14:00 до 18:00, с 20:00 до 22:00")
     assert ask2("когда свободна мама в субботу").startswith("Свободно у Мамы: в субботу с 08:00 до 10:00, с 14:00 до 22:00")
+
+
+def test_tentative():
+    event = ev("1", "Встреча", NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat(), ["a", "b"],
+               tentative=True, tentative_free_people=["a"])
+    snap = {"events": [event]}
+    assert h._events_of(snap, "a")[0]["title"].startswith("предварительно")
+    assert not h._busy(snap, {"a"}, NOW.date())
+    assert h._busy(snap, {"b"}, NOW.date())
+    event["tentative_busy"] = False
+    assert not h._busy(snap, {"b"}, NOW.date())

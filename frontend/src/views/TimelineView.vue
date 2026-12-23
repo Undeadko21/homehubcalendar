@@ -42,7 +42,7 @@
             </div>
             <button
               v-for="b in lane.blocks" :key="b.key"
-              class="block" :class="[{ absent: b.e.absent, star: b.e.star, allday: b.allDay, past: b.past, private: b.e.private, multi: b.e.people.length > 1, 'duty-style': b.e.duty }, b.e.escort_issue ? 'esc-' + b.e.escort_issue : '']"
+              class="block" :class="[{ 'is-tentative': b.e.tentative, absent: b.e.absent, star: b.e.star, allday: b.allDay, past: b.past, private: b.e.private, multi: b.e.people.length > 1, 'duty-style': b.e.duty }, b.e.escort_issue ? 'esc-' + b.e.escort_issue : '']"
               :style="{ left: b.x + 'px', width: b.w + 'px', top: b.y + 'px', height: (b.allDay ? ALLDAY_H : ROW_H) - 4 + 'px', ...(b.e.color ? { '--c': b.e.color } : {}), '--on': onColor(b.e.color || lane.person.color) }"
               :title="b.e.title"
               @click="openEvent(b.e)"
@@ -51,7 +51,7 @@
               <span v-if="tripIssue(b.e)" class="trip-chip" :class="b.e.escort_issue" role="button" :aria-label="chipLabel(b.e)" :title="chipLabel(b.e)"
                     @click.stop="openDriverPick(b.e)" @pointerdown.stop><Ico name="car" />{{ b.e.escort_issue === 'conflict' ? '!' : '?' }}</span>
               <span v-if="compact && !b.allDay" class="bs">{{ b.startLabel }}</span>
-              <span class="bt">{{ titleWithIcon(b.e) }}</span>
+              <span class="bt"><span v-if="b.e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(b.e) }}</span>
               <span v-if="!compact && !b.allDay && b.w > 90" class="bs">{{ b.time }}</span>
             </button>
           </div>

@@ -221,6 +221,21 @@ select.sel { border: 0; background: var(--fill); border-radius: 8px; padding: 6p
   :root:not([data-theme='light']) .pill.past, :root:not([data-theme='light']) .block.past, :root:not([data-theme='light']) .blk.past { opacity: .7; }
 }
 
+/* Предварительная занятость — штрихи слева, светлее только фон, не текст. */
+.is-tentative {
+  --tentative-stripe: repeating-linear-gradient(-45deg, var(--c) 0 3px, var(--surface) 3px 5px);
+}
+.is-tentative > .bar, .is-tentative > .bar-c { background: var(--tentative-stripe); }
+.chip.is-tentative { position: relative; overflow: hidden; }
+:is(.blk, .block, .chip, .pill).is-tentative::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px;
+  pointer-events: none; background: var(--tentative-stripe);
+}
+:is(.blk, .block, .chip, .pill).is-tentative:not(.star.allday) {
+  background-color: color-mix(in srgb, var(--c) 9%, var(--surface)) !important;
+}
+.pill.is-tentative.star.allday::before { display: block; }
+
 /* Буквы людей на плашках (настройка «Буквы на плашках»): различать людей не только по цвету. */
 .marks { display: inline-flex; gap: 2px; margin-right: 5px; vertical-align: 1px; }
 .marks b {

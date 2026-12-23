@@ -200,8 +200,8 @@ struct DesktopWidgetView: View {
 
     private func summary(_ day: Date) -> some View {
         let list = items(on: day)
-        let slot = WidgetSchedule.gaps(list, on: day, now: model.now).first
-        let next = free ? (slot.map { slotLabel($0) } ?? "Нет окон") : (list.first?.event.title ?? "Событий нет")
+        let slot = WidgetSchedule.gaps(list, on: day, now: model.now, people: model.menuPeople).first
+        let next = free ? (slot.map { slotLabel($0) } ?? "Нет окон") : (list.first?.event.displayTitle ?? "Событий нет")
         return Text(covered(day) ? dayNumber(day) + " · " + next : (!free && !list.isEmpty ? "Частично · " + next : "Нет данных"))
             .font(.caption).lineLimit(1)
     }
@@ -226,7 +226,7 @@ struct DesktopWidgetView: View {
             if !covered(day) && (free || list.isEmpty) {
                 Text(list.isEmpty ? "Нет данных" : "Нет данных за полный день").font(.caption).foregroundStyle(.secondary)
             } else if free {
-                let gaps = WidgetSchedule.gaps(list, on: day, now: model.now)
+                let gaps = WidgetSchedule.gaps(list, on: day, now: model.now, people: model.menuPeople)
                 if gaps.isEmpty {
                     Text("Нет окон от 30 мин").font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -261,9 +261,9 @@ struct DesktopWidgetView: View {
         let time = start.map { s in f.string(from: s) + (end.map { " — " + f.string(from: $0) } ?? "") } ?? "весь день"
         let sub = ([who.map { $0.name }.joined(separator: ", ")] + [e.location ?? ""]).filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: 0) {
-            Capsule().fill(c.bar).frame(width: 3).padding(.vertical, 3).padding(.leading, 3)
+            EventStripe(color: c.bar, tentative: e.tentative)
             VStack(alignment: .leading, spacing: 0) {
-                Text(e.title).font(.system(size: 13 * scale, weight: .semibold)).lineLimit(1)
+                Text(e.title).accessibilityLabel(e.tentative ? "Предварительно, " + e.title : e.title).font(.system(size: 13 * scale, weight: .semibold)).lineLimit(1)
                 Text(time).font(.system(size: 11.5 * scale)).opacity(0.85).lineLimit(1)
                 if details && wide && !sub.isEmpty {
                     Text(sub).font(.system(size: 10.5 * scale)).opacity(0.7).lineLimit(1)
@@ -273,7 +273,7 @@ struct DesktopWidgetView: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(c.text)
-        .background(c.fill)
+        .background(c.fill.opacity(e.tentative ? 0.6 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
     }

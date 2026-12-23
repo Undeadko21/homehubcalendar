@@ -49,6 +49,7 @@ struct WEvent: Identifiable {
     let location: String
     let color: String?
     let names: [String]
+    let tentative: Bool
 }
 
 struct WDay {
@@ -72,6 +73,7 @@ struct SrvEvent: Decodable {
     let start: String?
     let end: String?
     let all_day: Bool?
+    let tentative: Bool?
     let location: String?
     let who: String?
     let note: String?
@@ -156,7 +158,7 @@ enum Loader {
                 if !match(names, wanted) && !wanted.isEmpty { continue }
                 evs.append(WEvent(id: d.date + e.id, start: e.start.flatMap { DateParse.parse($0) }, end: e.end.flatMap { DateParse.parse($0) },
                                   allDay: e.all_day ?? false, time: e.time ?? "", title: e.title, who: e.who ?? "", note: e.note ?? "",
-                                  location: e.location ?? "", color: e.colors?.first, names: names))
+                                  location: e.location ?? "", color: e.colors?.first, names: names, tentative: e.tentative == true))
             }
             out.days.append(WDay(label: d.label, date: date, events: evs))
         }
@@ -199,7 +201,7 @@ enum Loader {
                 let who = e.people.compactMap { people[$0] }.map { ($0.emoji ?? "").isEmpty ? $0.name : "\($0.emoji!) \($0.name)" }.joined(separator: ", ")
                 let color = e.color ?? e.people.compactMap { people[$0]?.color }.first
                 evs.append(WEvent(id: "\(i)-\(e.id)", start: s, end: en, allDay: e.allDay, time: time, title: e.title, who: who,
-                                  note: e.duty != nil ? "поездка" : "", location: e.location ?? "", color: color, names: names))
+                                  note: e.duty != nil ? "поездка" : "", location: e.location ?? "", color: color, names: names, tentative: e.tentative))
             }
             evs.sort { ($0.allDay ? 0 : 1, $0.start ?? d0) < ($1.allDay ? 0 : 1, $1.start ?? d0) }
             out.days.append(WDay(label: dayLabel(d0, today: today0, cal: cal), date: d0, events: evs))
@@ -484,8 +486,8 @@ struct EventChip: View {
         let c = chipColors(e.color, dark: scheme == .dark, strong: isNow)
         if compact && !e.allDay {
             HStack(spacing: 0) {
-                Capsule().fill(c.bar).frame(width: 3).padding(.vertical, 3).padding(.leading, 3)
-                Text(e.title).font(.system(size: 13 * scale, weight: .semibold)).lineLimit(1).padding(.leading, 5)
+                EventStripe(color: c.bar, tentative: e.tentative)
+                Text(e.title).accessibilityLabel(e.tentative ? "Предварительно, " + e.title : e.title).font(.system(size: 13 * scale, weight: .semibold)).lineLimit(1).padding(.leading, 5)
                 Spacer(minLength: 4)
                 if !startText.isEmpty {
                     Text(startText).font(.system(size: 12 * scale)).opacity(0.85).lineLimit(1).fixedSize().padding(.trailing, 6)
@@ -493,30 +495,30 @@ struct EventChip: View {
             }
             .frame(height: 23 * scale)
             .foregroundStyle(c.text)
-            .background(c.fill)
+            .background(c.fill.opacity(e.tentative ? 0.6 : 1))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else if e.allDay {
             // Событие на весь день — капсула со значком, как у Apple.
             HStack(spacing: 5 * scale) {
                 ZStack {
                     Circle().fill(c.bar)
-                    Image(systemName: "calendar").font(.system(size: 8 * scale, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: e.tentative ? "questionmark" : "calendar").font(.system(size: 8 * scale, weight: .bold)).foregroundStyle(.white)
                 }
                 .frame(width: 16 * scale, height: 16 * scale)
-                Text(e.title).font(.system(size: (compact ? 13 : 14) * scale, weight: .semibold)).lineLimit(1)
+                Text(e.title).accessibilityLabel(e.tentative ? "Предварительно, " + e.title : e.title).font(.system(size: (compact ? 13 : 14) * scale, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 3 * scale)
             .padding(.vertical, 2 * scale)
             .foregroundStyle(c.text)
-            .background(c.fill)
+            .background(c.fill.opacity(e.tentative ? 0.6 : 1))
             .clipShape(Capsule())
         } else {
             HStack(spacing: 0) {
                 // Полоса не доходит до краёв плашки и закруглена, как у Apple.
-                Capsule().fill(c.bar).frame(width: 3).padding(.vertical, 3).padding(.leading, 3)
+                EventStripe(color: c.bar, tentative: e.tentative)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(e.title).font(.system(size: 15 * scale, weight: .semibold)).lineLimit(1)
+                    Text(e.title).accessibilityLabel(e.tentative ? "Предварительно, " + e.title : e.title).font(.system(size: 15 * scale, weight: .semibold)).lineLimit(1)
                     if !timeText.isEmpty {
                         Text(timeText).font(.system(size: 13.5 * scale)).opacity(0.85).lineLimit(1)
                     }
@@ -529,7 +531,7 @@ struct EventChip: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(c.text)
-            .background(c.fill)
+            .background(c.fill.opacity(e.tentative ? 0.6 : 1))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
         }

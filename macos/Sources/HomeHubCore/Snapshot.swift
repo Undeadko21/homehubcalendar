@@ -24,11 +24,19 @@ public struct Event: Codable, Hashable, Identifiable {
     public let revision: String?
     public let calendar: String?
     public let recurring: Bool?
+    // Оформление и два независимых правила. Старые снимки сохраняют прежнее поведение.
+    public let tentative: Bool
+    public let countsAsBusy: Bool
+    public let freePeople: [String]
+    public let allowsReminder: Bool
+    public var displayTitle: String { tentative ? "Предв. · " + title : title }
     public let calendars: [String]?
     public let duty: Duty?
     public let color: String?
 
     enum CodingKeys: String, CodingKey {
+        case freePeople = "tentative_free_people"
+        case tentative, countsAsBusy = "tentative_busy", allowsReminder = "tentative_remind"
         case id, uid, revision, calendar, recurring, title, start, end, allDay = "all_day", location, people, calendars, duty, color
     }
 
@@ -38,6 +46,10 @@ public struct Event: Codable, Hashable, Identifiable {
         uid = try c.decodeIfPresent(String.self, forKey: .uid)
         revision = try c.decodeIfPresent(String.self, forKey: .revision)
         calendar = try c.decodeIfPresent(String.self, forKey: .calendar)
+        tentative = try c.decodeIfPresent(Bool.self, forKey: .tentative) ?? false
+        freePeople = try c.decodeIfPresent([String].self, forKey: .freePeople) ?? []
+        countsAsBusy = try c.decodeIfPresent(Bool.self, forKey: .countsAsBusy) ?? true
+        allowsReminder = try c.decodeIfPresent(Bool.self, forKey: .allowsReminder) ?? true
         recurring = try c.decodeIfPresent(Bool.self, forKey: .recurring)
         title = try c.decode(String.self, forKey: .title)
         start = try c.decode(String.self, forKey: .start)
@@ -58,6 +70,7 @@ public struct Event: Codable, Hashable, Identifiable {
     public init(id: String, title: String, start: String, end: String, allDay: Bool = false,
                 location: String? = nil, people: [String] = [], duty: Duty? = nil, color: String? = nil, calendars: [String]? = nil,
                 uid: String? = nil, recurring: Bool? = nil) {
+        tentative = false; freePeople = []; countsAsBusy = true; allowsReminder = true
         self.revision = nil; self.calendar = nil
         self.uid = uid; self.recurring = recurring
         self.id = id; self.title = title; self.start = start; self.end = end

@@ -65,7 +65,7 @@ function Cache.search(days, query)
         for _, event in ipairs(days[date].events) do
             local fields = table.concat({event.title, event.who, event.location, event.note}, " ")
             if lower(fields):find(query, 1, true) then
-                results[#results + 1] = { date = date, title = event.title, time = event.time }
+                results[#results + 1] = { date = date, title = Data.eventLabel(event), time = event.time }
             end
         end
     end

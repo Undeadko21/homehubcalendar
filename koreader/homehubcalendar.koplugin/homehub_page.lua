@@ -53,7 +53,7 @@ local function eventRow(event, width, clock_width, compact, factor)
     local gap = scale(12)
     local description_width = width - clock_width - gap
     local description = VerticalGroup:new { align = "left", allow_mirroring = false }
-    description[1] = text(event.title, description_width, size(compact and 21 or 23), true)
+    description[1] = text(Data.eventLabel(event), description_width, size(compact and 21 or 23), true)
     for _, detail in ipairs({ event.who, event.location }) do
         if detail ~= "" then
             description[#description + 1] = text(detail, description_width, size(17))
@@ -249,7 +249,7 @@ local function eventLine(event, w, h, factor)
     if b then clock[2] = headline(b, time_w, size) end
     local who = TextWidget:new { text = event.who, max_width = person_w,
         face = Font:getFace("NotoSerif-Regular.ttf", size) }
-    local title = headline(event.title, w - time_w - who:getSize().w - 2 * gap, math.floor(21 * factor))
+    local title = headline(Data.eventLabel(event), w - time_w - who:getSize().w - 2 * gap, math.floor(21 * factor))
     local line = strip()
     line[1], line[2], line[3] = clock, fill(time_w + gap - clock:getSize().w), title
     return box(columns(line, who, w), w, h)

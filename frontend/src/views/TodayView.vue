@@ -122,7 +122,7 @@ import Ico from '../components/Ico.vue'
 import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { androidApp, state, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
+import { androidApp, state, countsAsBusy, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
 import { api } from '../lib/api'
 
 const quickText = ref('')
@@ -191,7 +191,7 @@ const columns = computed(() =>
     .map((person) => {
       const evs = todays.value.filter((e) => e.people.includes(person.id))
       const nowEvent = isToday.value
-        ? evs.find((e) => !e.all_day && eventRange(e).start <= now.value && eventRange(e).end > now.value)
+        ? evs.find((e) => countsAsBusy(e, person.id) && !e.all_day && eventRange(e).start <= now.value && eventRange(e).end > now.value)
         : null
       return { person, events: evs, nowEvent }
     })
@@ -244,11 +244,12 @@ const evening = computed(() => android && isToday.value && now.value.getHours() 
 const timed = (list) => list.filter((e) => !e.all_day && !e.absent)
   .map((e) => ({ e, ...eventRange(e) })).sort((a, b) => a.start - b.start)
 const firstTomorrow = computed(() => timed(tomorrow.value).find((item) => item.start >= nextDay.value))
-const who = (e) => visiblePeople.value.filter((p) => e.people.includes(p.id)).map((p) => p.name).join(', ') || 'Семья'
+const busyPeople = (e) => visiblePeople.value.filter((p) => e.people.includes(p.id) && countsAsBusy(e, p.id))
+const who = (e) => busyPeople(e).map((p) => p.name).join(', ') || 'Семья'
 
 // Сравниваем только видимые события. Касание границ и поездка к своему событию не считаются.
 const clashes = computed(() => {
-  const items = timed(todays.value)
+  const items = timed(todays.value).filter(({ e }) => busyPeople(e).length)
   const pairs = []
   for (const [i, a] of items.entries()) {
     for (let j = i + 1; j < items.length && items[j].start < a.end; j++) {

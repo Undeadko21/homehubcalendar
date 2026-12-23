@@ -1,7 +1,7 @@
 <template>
   <button
     class="pill"
-    :class="{ absent: e.absent, star: e.star, allday: e.all_day && !e.private, shared: e.people.length > 1 && !e.duty, past, private: e.private, now: current, issue: e.escort_issue, duty: e.duty, conflict: e.duty && e.escort_issue === 'conflict' }"
+    :class="{ 'is-tentative': e.tentative, absent: e.absent, star: e.star, allday: e.all_day && !e.private, shared: e.people.length > 1 && !e.duty, past, private: e.private, now: current, issue: e.escort_issue, duty: e.duty, conflict: e.duty && e.escort_issue === 'conflict' }"
     :style="{ '--c': color, '--on': onColor(color) }"
     @click="openEvent(e)"
   >
@@ -12,7 +12,7 @@
       <span v-else-if="others.length" class="dots" aria-hidden="true">
         <i v-for="p in others" :key="p.id" :style="{ '--c': p.color }"></i>
       </span>
-      {{ titleWithIcon(e) }}<span v-if="e.files" class="clip" :title="'Вложений: ' + e.files" aria-label="есть вложения"><Ico name="clip" /></span>
+      <span v-if="e.tentative" class="sr-only">Предварительно. </span>{{ titleWithIcon(e) }}<span v-if="e.files" class="clip" :title="'Вложений: ' + e.files" aria-label="есть вложения"><Ico name="clip" /></span>
     </span>
     <span v-if="!hideMeta && meta" class="s">{{ meta }}</span>
     <EscortBadge v-if="e.escort && !hideEscort" :e="e" class="esc" />

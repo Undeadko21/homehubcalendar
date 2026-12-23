@@ -50,10 +50,10 @@
       <p class="hint count">Найдено: {{ results.length }}{{ results.length >= 300 ? '+' : '' }}</p>
       <div class="group">
         <div v-for="e in results" :key="e.id" class="row res" :style="{ '--c': eventColor(e) }">
-          <button class="open" @click="openEvent(e)">
+          <button class="open" :class="{ 'is-tentative': e.tentative }" @click="openEvent(e)">
             <span class="bar-c" aria-hidden="true"></span>
             <span class="body">
-              <span class="t">{{ e.title }}</span>
+              <span class="t"><span v-if="e.tentative" class="sr-only">Предварительно. </span>{{ e.title }}</span>
               <span class="s">{{ when(e) }}<template v-if="e.location"> · {{ e.location }}</template></span>
               <span class="who">{{ e.people.map((p) => personById[p]?.name).filter(Boolean).join(', ') }}</span>
             </span>

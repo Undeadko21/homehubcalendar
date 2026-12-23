@@ -36,6 +36,7 @@ class Occurrence:
     tentative: bool = False
     recurring: bool = False
     attendees: list[str] = field(default_factory=list)
+    outlook_tentative: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -216,6 +217,7 @@ def _expand_ics(ics_text: str, range_start: datetime, range_end: datetime, tz: Z
                 private=cls in ("PRIVATE", "CONFIDENTIAL"),
                 busy=_text(comp, "TRANSP").upper() != "TRANSPARENT",
                 tentative=_text(comp, "STATUS").upper() == "TENTATIVE",
+                outlook_tentative=_text(comp, "X-MICROSOFT-CDO-BUSYSTATUS").strip().upper() == "TENTATIVE",
                 recurring=_text(comp, "UID") in recurring_uids,
                 attendees=[str(a).lower().removeprefix("mailto:") for a in attendees],
             )

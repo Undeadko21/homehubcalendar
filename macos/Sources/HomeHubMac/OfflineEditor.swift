@@ -47,7 +47,7 @@ struct OfflineEditor: View {
                         ForEach(editable) { event in
                             Button { open(scope, original: event) } label: {
                                 VStack(alignment: .leading) {
-                                    Text(event.title)
+                                    Text(event.displayTitle)
                                     Text(label(event.start, event.allDay)).font(.caption).foregroundStyle(.secondary)
                                 }
                             }.disabled(model.changes.contains { $0.blocks(uid: event.uid, calendar: event.calendar ?? "") })
@@ -90,7 +90,7 @@ struct OfflineEditor: View {
             if let error = item.conflict {
                 Text(error).foregroundStyle(.orange)
                 if let current = editable.first(where: { $0.uid == cmd.uid && $0.calendar == cmd.calendar }) {
-                    Text("В снимке · " + current.title + " · " + label(current.start, current.allDay)).font(.caption)
+                    Text("В снимке · " + current.displayTitle + " · " + label(current.start, current.allDay)).font(.caption)
                 }
                 if cmd.action != .delete && cmd.offline_scope == model.snapshot?.offlineScope && !calendars.isEmpty {
                     Button("Создать копию…") { open(cmd.offline_scope, copy: item) }
