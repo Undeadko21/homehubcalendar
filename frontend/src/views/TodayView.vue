@@ -33,7 +33,7 @@
       </div>
     </details>
 
-    <details v-if="evening && (loaded || tomorrow.length)" class="brief evening">
+    <details v-if="evening && coveredDay(nextDay) && (loaded || tomorrow.length)" class="brief evening">
       <summary>Завтра · {{ tomorrow.length ? 'событий ' + tomorrow.length : 'нет событий' }}
         <small v-if="firstTomorrow">С {{ formatTime(firstTomorrow.start) }} · {{ firstTomorrow.e.title }}</small>
       </summary>
@@ -44,11 +44,14 @@
     </details>
 
     <form class="quick" @submit.prevent="addQuick">
-      <input v-model="quickText" placeholder="Быстро: «Йога завтра в 18:30», «купить молоко», «дело: …»" aria-label="Быстро добавить событие, дело или покупку"
+      <input v-model="quickText" :placeholder="offline ? 'Событие, например «Йога 24.12 в 18:30»' : 'Быстро: «Йога завтра в 18:30», «купить молоко», «дело: …»'"
+             :aria-label="offline ? 'Добавить событие в очередь' : 'Быстро добавить событие, дело или покупку'"
              autocomplete="off" enterkeyhint="go" />
       <MicButton @text="(t) => { quickText = t; addQuick() }" @error="(m) => toast(m)" />
       <button class="btn filled" :aria-label="quickText.trim() ? 'Добавить' : 'Новое событие'">＋</button>
     </form>
+
+    <p v-for="op in phrases" :key="op.id" class="small faint">{{ op.text }} · в очереди</p>
 
     <BirthdayStrip />
     <CountdownStrip />
@@ -85,7 +88,7 @@
         <span class="fd-ico" aria-hidden="true"><Ico name="sun" /></span>
         <div>
           <strong>{{ isToday ? 'Сегодня' : 'В этот день' }} свободно</strong>
-          <span v-if="nextLoaded && !nextList.length" class="faint">В ближайший месяц событий нет</span>
+          <span v-if="nextLoaded && !nextList.length && coveredDay(addDays(day, 30))" class="faint">В ближайший месяц событий нет</span>
           <span v-else-if="nextList.length" class="faint">Ближайшее:</span>
         </div>
       </div>
@@ -102,7 +105,8 @@
     </section>
 
     <Skeleton v-if="!loaded && !todays.length" blocks :rows="3" class="sk" />
-    <section ref="daySec" class="day-section">
+    <p v-if="!coveredDay(day) && !todays.length" class="empty">На эту дату нет сохранённых данных.</p>
+    <section v-else ref="daySec" class="day-section">
       <DayList v-if="android && !grid && columns.length" :key="isoDate(day)" :day="day" :now="now" :events="todays" />
       <DayGrid v-else-if="columns.length" :columns="columns" :day="day" :now="now" />
       <p v-else class="empty">Выберите хотя бы одного человека в списке «Люди».</p>
@@ -123,8 +127,15 @@ import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { androidApp, state, countsAsBusy, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
-import { api } from '../lib/api'
+import { api, net } from '../lib/api'
+import { pendingPhrases } from '../lib/androidPending'
+import { coveredDay, unifiedAndroid } from '../lib/androidSnapshot'
 
+const offline = computed(() => unifiedAndroid && net.offline)
+const phrases = ref([])
+watch(() => [state.revision, state.needLogin], () => {
+  phrases.value = unifiedAndroid && !state.needLogin ? pendingPhrases() : []
+}, { immediate: true })
 const quickText = ref('')
 async function addQuick() {
   const t = quickText.value.trim()
@@ -199,7 +210,7 @@ const columns = computed(() =>
 )
 
 // День без событий у выбранных людей: показываем, что ближайшее (ищем на месяц вперёд).
-const freeDay = computed(() => loaded.value && visiblePeople.value.length > 0 && !todays.value.some(isEventVisible))
+const freeDay = computed(() => loaded.value && coveredDay(day.value) && visiblePeople.value.length > 0 && !todays.value.some(isEventVisible))
 const upcoming = ref([])
 const nextLoaded = ref(false)
 watch([freeDay, day, () => state.revision], async ([free]) => {
@@ -270,8 +281,7 @@ const fixing = ref(false)
 async function applyFix(e, f) {
   fixing.value = true
   try {
-    await setDriver(e, f.role, f.person)
-    toast(f.done)
+    if (await setDriver(e, f.role, f.person) !== 'queued') toast(f.done)
   } catch (err) { toast('Не удалось: ' + err.message) } finally { fixing.value = false }
 }
 

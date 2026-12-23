@@ -32,7 +32,9 @@
 import { computed, ref, watch } from 'vue'
 import { state, reload, openEvent, toast } from '../lib/store'
 import { isoLocal, addDays } from '../lib/dates'
-import { api } from '../lib/api'
+import { api, net } from '../lib/api'
+import { unifiedAndroid } from '../lib/androidSnapshot'
+import { queueCloud } from '../lib/androidPending'
 import { haptic } from '../lib/haptic'
 import { eventRange, formatTime, relativeDayName } from '../lib/dates'
 import Sheet from './Sheet.vue'
@@ -64,6 +66,14 @@ const roles = computed(() => {
 
 async function pick(role, person) {
   const ev = e.value
+  if (unifiedAndroid && net.offline) {
+    try {
+      queueCloud({ type: 'escort', uid: ev.uid, occurrence: ev.recurring && scope.value === 'once' ? ev.start : null, role, person })
+      close()
+      toast('Выбор водителя в очереди')
+    } catch (err) { error.value = err.message }
+    return
+  }
   const info = ev.escort[role]
   info.person = person === '-' ? null : person   // показываем выбор сразу
   info.skip = person === '-'

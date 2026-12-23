@@ -512,3 +512,57 @@ def test_calendar_visibility_is_local_to_device(page, stack, device):
             client.evaluate("sessionStorage.removeItem('native')")
         client.goto(url)
         expect(yoga().first).to_be_visible()
+
+
+def test_android_same_screen_offline_then_online(stack):
+    """Нет сети при старте, две старые команды, новая покупка и восстановление без смены вкладки."""
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as exc:
+            pytest.skip(f"нет браузера: {exc}")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, timezone_id="Asia/Yekaterinburg",
+                                  user_agent="Mozilla/5.0 HomeHubApp/2.16.0", service_workers="block")
+        pg = ctx.new_page()
+        pg.set_default_timeout(10000)
+        pg.clock.set_fixed_time(datetime.fromisoformat("2026-12-23T12:00:00+05:00"))
+        pg.add_init_script("""(() => {
+            const snap = {generated:'2026-12-23T11:59:00+05:00', range_start:'2026-12-23T00:00:00+05:00',
+              range_end:'2026-12-31T00:00:00+05:00', people:[{id:'p', name:'Демо', color:'#5577ee'}],
+              calendars:[], events:[{id:'a', uid:'a', title:'Встреча из снимка', people:['p'],
+              start:'2026-12-23T13:00:00+05:00', end:'2026-12-23T14:00:00+05:00'}],
+              lists:[{id:1, name:'Покупки', items:[]}], applied:[]}
+            const pending = ['Хлеб','Сыр'].map((text,id) => ({id:'old'+id, type:'item_add',list_id:1,text}))
+            window.HomeHubApp = {
+              unifiedScope: () => 'demo', getSnapshot: () => JSON.stringify(snap),
+              getPending: () => JSON.stringify(pending), eventQueueCount: () => 0,
+              setSessionLocked(){}, refreshWidget(){}, canQueueCloud: () => true,
+              queueOp(json) { pending.push({...JSON.parse(json),id:'new'}); return 'new' }
+            }
+        })()""")
+        def disconnected(route):
+            route.abort()
+        pg.route("**/api/**", disconnected)
+        pg.goto(stack["url"] + "/?nointro")
+        pg.locator(".connection").get_by_text("Офлайн", exact=False).first.wait_for()
+        pg.get_by_text("Встреча из снимка", exact=False).first.wait_for()
+        assert "В очереди · 2" in pg.locator(".connection").inner_text()
+        assert "Вне дома" not in pg.locator("body").inner_text()
+        pg.locator(".tabbar").get_by_text("Списки").click()
+        pg.get_by_text("Хлеб", exact=False).first.wait_for()
+        pg.get_by_label("Новая запись").fill("Молоко")
+        pg.get_by_label("Новая запись").press("Enter")
+        pg.get_by_text("Молоко", exact=False).first.wait_for()
+        pg.evaluate("window.originalDocument = document")
+        pg.unroute("**/api/**", disconnected)
+        pg.route("**/api/lists", lambda route: route.fulfill(json=[{"id": 1, "name": "Покупки", "items": []}]))
+        pg.evaluate("window.dispatchEvent(new Event('homehub:online'))")
+        pg.wait_for_function("!document.querySelector('.connection')?.innerText.includes('Офлайн')")
+        pg.get_by_text("Молоко", exact=False).first.wait_for()
+        pg.get_by_label("Новая запись").fill("Молоко")
+        pg.get_by_label("Новая запись").press("Enter")
+        pg.get_by_text("Эта запись уже в очереди.", exact=False).first.wait_for()
+        assert pg.evaluate("document === window.originalDocument")
+        assert pg.locator(".tabbar button.on").inner_text() == "Списки"
+        assert pg.evaluate("JSON.parse(HomeHubApp.getPending()).map(o=>o.id)") == ["old0", "old1", "new"]
+        browser.close()

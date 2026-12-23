@@ -292,7 +292,15 @@ def _ops_event(op: dict) -> None:
     """Команды с телефона/Алисы: event_add (готовые поля) и event_quick (фраза, разбираем здесь тем же парсером)."""
     now = datetime.now(tz)
     if op.get("type") == "event_quick":
-        q = quick.parse(str(op.get("text", ""))[:300], now.replace(tzinfo=None), db.list_people())
+        # Относительные даты относятся к моменту ввода, даже если сеть вернулась после полуночи.
+        # Старые клиенты могли передать порядковый номер вместо Unix-времени в мс.
+        stamp = op.get("t")
+        reference = now
+        if isinstance(stamp, int) and stamp >= 1_000_000_000_000:
+            if stamp > (now.timestamp() + 300) * 1000:
+                raise ValueError("проверьте время на устройстве")
+            reference = datetime.fromtimestamp(stamp / 1000, tz)
+        q = quick.parse(str(op.get("text", ""))[:300], reference.replace(tzinfo=None), db.list_people())
         if not q["title"] or any("дата не указана" in n for n in q["notes"]):
             raise ValueError("не хватает названия или даты: «%s»" % op.get("text", ""))
         fields = {"title": q["title"], "date": q["date"], "start": q["start"], "end": q["end"], "all_day": q["all_day"],

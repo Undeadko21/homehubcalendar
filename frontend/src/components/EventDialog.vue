@@ -30,20 +30,21 @@
 
       <!-- Главные действия — сразу под названием -->
       <div v-if="!e.private" class="acts" role="toolbar" aria-label="Действия с событием">
-        <button v-if="canEdit" class="act" @click="edit"><span class="ai"><Ico name="edit" /></span>Изменить</button>
-        <button v-if="movable" class="act" :class="{ on: panel === 'move' }" :aria-expanded="panel === 'move'" @click="toggle('move')"><span class="ai"><Ico name="move" /></span>Перенести</button>
-        <button v-if="!e.duty" class="act star" :class="{ on: e.star }" :aria-pressed="!!e.star" :disabled="saving" @click="toggleStar"><span class="ai"><Ico :name="e.star ? 'star-fill' : 'star'" /></span>{{ e.star ? 'Важное' : 'Отметить' }}</button>
+        <button v-if="canEdit && !offline && !e._snapshot" class="act" @click="edit"><span class="ai"><Ico name="edit" /></span>Изменить</button>
+        <button v-if="canEdit && offline && !e.recurring && e.revision" class="act" @click="edit"><span class="ai"><Ico name="edit" /></span>Изменить или удалить</button>
+        <button v-if="movable && !offline && !e._snapshot" class="act" :class="{ on: panel === 'move' }" :aria-expanded="panel === 'move'" @click="toggle('move')"><span class="ai"><Ico name="move" /></span>Перенести</button>
+        <button v-if="!offline && !e.duty" class="act star" :class="{ on: e.star }" :aria-pressed="!!e.star" :disabled="saving" @click="toggleStar"><span class="ai"><Ico :name="e.star ? 'star-fill' : 'star'" /></span>{{ e.star ? 'Важное' : 'Отметить' }}</button>
         <a v-if="e.location" class="act" :href="routeUrl" target="_blank" rel="noopener"><span class="ai"><Ico name="route" /></span>Маршрут</a>
-        <button v-if="absentKids.length" class="act" :class="{ on: e.absent }" :aria-pressed="!!e.absent" :disabled="saving" @click="toggleAbsent">
+        <button v-if="!offline && absentKids.length" class="act" :class="{ on: e.absent }" :aria-pressed="!!e.absent" :disabled="saving" @click="toggleAbsent">
           <span class="ai"><Ico :name="e.absent ? 'check' : 'close'" /></span>{{ e.absent ? 'Идёт' : 'Не идёт' }}
         </button>
-        <button v-if="canEdit" class="act danger" :class="{ on: panel === 'delete' }" :aria-expanded="panel === 'delete'" @click="toggle('delete')"><span class="ai"><Ico name="trash" /></span>Удалить</button>
+        <button v-if="canEdit && !offline && !e._snapshot" class="act danger" :class="{ on: panel === 'delete' }" :aria-expanded="panel === 'delete'" @click="toggle('delete')"><span class="ai"><Ico name="trash" /></span>Удалить</button>
       </div>
-      <div v-if="panel === 'move'" class="panel">
+      <div v-if="!offline && panel === 'move'" class="panel">
         <button v-for="o in MOVES" :key="o.id" class="chip-btn" :disabled="saving" @click="quickMove(o)">{{ o.label }}</button>
         <p class="faint small panel-note">{{ e.recurring ? 'Потом спрошу: только это или вся серия.' : 'Время и длительность сохранятся.' }}</p>
       </div>
-      <div v-if="panel === 'delete'" class="panel">
+      <div v-if="!offline && panel === 'delete'" class="panel">
         <template v-if="e.recurring">
           <button class="chip-btn danger" :disabled="saving" @click="removeEvent(true)">Только {{ shortDay }}</button>
           <button class="chip-btn danger" :disabled="saving" @click="removeEvent(false)">Всю серию</button>
@@ -110,7 +111,8 @@
                 <span class="ava">—</span><span class="dn">Не нужно</span><span class="ds">&nbsp;</span>
               </button>
             </div>
-            <p v-if="e.escort[role.id].conflicts.length" class="conflict">
+            <p v-if="e._pending" class="hint">Изменения в очереди. Сервер проверит пересечения после подключения.</p>
+            <p v-else-if="e.escort[role.id].conflicts.length" class="conflict">
               {{ personName(e.escort[role.id].person) }} в это время занят(а):
               {{ e.escort[role.id].conflicts.map((c) => `${c.title} (${timeRange(c)})`).join(', ') }}.
               <template v-if="freeOthers(role.id).length">Свободны: {{ freeOthers(role.id).map(personName).join(', ') }}.</template>
@@ -128,7 +130,7 @@
               <small class="faint">{{ e.recurring ? (scope === 'once' ? 'только ' + shortDay : 'всегда') : '' }}</small>
             </div>
           </div>
-          <div v-if="e.escort.mode === 'escort' && !e.escort.only" class="row stack">
+          <div v-if="!offline && e.escort.mode === 'escort' && !e.escort.only" class="row stack">
             <div class="row-head">
               <span class="label">В пути <span class="faint win">{{ travelText }}</span></span>
             </div>
@@ -144,7 +146,7 @@
             <p v-if="routeNote" class="hint" :class="routeOk ? 'ok' : 'warn'">{{ routeNote }}</p>
           </div>
         </div>
-        <p v-if="e.escort.mode === 'escort' && !e.escort.only" class="group-note">
+        <p v-if="!offline && e.escort.mode === 'escort' && !e.escort.only" class="group-note">
           <template v-if="e.escort.travel.minutes != null">
             Дорога {{ e.escort.travel.minutes }} мин + запас {{ e.escort.travel.buffer }} мин в каждую сторону.
           </template>
@@ -158,7 +160,7 @@
         <div class="row stack">
           <div class="row-head">
             <span class="label">Чьё событие</span>
-            <button v-if="!editingPeople" class="btn link" @click="startEdit">Изменить</button>
+            <button v-if="!offline && !editingPeople" class="btn link" @click="startEdit">Изменить</button>
           </div>
           <div v-if="!editingPeople" class="persons">
             <span v-for="p in persons" :key="p.id" class="person" :style="{ '--c': p.color }">
@@ -189,16 +191,16 @@
         <div v-if="e.description" class="row stack desc"><template v-for="(part, i) in descParts" :key="i"><a v-if="part.url" :href="part.url" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
       </div>
 
-      <EventListBox v-if="!e.private && !e.birthday && e.uid" :e="e" />
+      <EventListBox v-if="!offline && !e.private && !e.birthday && e.uid" :e="e" />
 
       <!-- Вложения и ссылки: справка, билет, запись к врачу -->
-      <template v-if="!e.private && !e.birthday">
+      <template v-if="!offline && !e.private && !e.birthday">
         <h3 class="group-title">Вложения и ссылки</h3>
         <FilesBox :uid="e.uid" @changed="reload()" />
         <p class="group-note">{{ e.recurring ? 'Вложения общие для всех повторов. ' : '' }}Хранятся на домашнем сервере (до 15 МБ на файл), в Яндекс не попадают.</p>
       </template>
       <!-- Цвет: свёрнут в одну строку, раскрывается по нажатию -->
-      <div v-if="!e.duty && !e.private" class="group">
+      <div v-if="!offline && !e.duty && !e.private" class="group">
         <button class="row color-row" :aria-expanded="showColor" @click="showColor = !showColor">
           <span class="label">Цвет события</span>
           <span class="faint win">{{ ownColor ? 'свой' : sharedColor && persons.length > 1 ? 'как у общих встреч' : 'по человеку' }}</span>
@@ -210,7 +212,7 @@
         </div>
       </div>
       <!-- Значок: свой (запоминается и для событий с таким же названием) или по словам -->
-      <div v-if="!e.duty && !e.private && !e.birthday" class="group">
+      <div v-if="!offline && !e.duty && !e.private && !e.birthday" class="group">
         <button class="row color-row" :aria-expanded="showIcon" @click="showIcon = !showIcon">
           <span class="label">Значок</span>
           <span class="faint win">{{ typeof e.icon === 'string' ? (e.icon ? 'свой' : 'без значка') : autoIcon ? 'по названию' : 'нет' }}{{ state.icons ? '' : ' · значки выключены' }}</span>
@@ -237,7 +239,9 @@ import { state, personById, eventColor, reload, refreshSelected, editEvent, toas
 import { canMove, moveEvent, writableCal } from '../lib/moveEvent'
 import { haptic } from '../lib/haptic'
 import { eventRange, formatEventTime, formatTime, relativeDayName } from '../lib/dates'
-import { api } from '../lib/api'
+import { api, net } from '../lib/api'
+import { unifiedAndroid } from '../lib/androidSnapshot'
+import { queueCloud } from '../lib/androidPending'
 import PeoplePicker from './PeoplePicker.vue'
 import ColorPick from './ColorPick.vue'
 import IconPick from './IconPick.vue'
@@ -258,6 +262,7 @@ const ROLES = [
 ]
 
 const e = computed(() => state.selected)
+const offline = computed(() => unifiedAndroid && net.offline)
 // Свой цвет: тот, что отличается от общего цвета встреч (сервер отдаёт один и тот же ключ color).
 const sharedColor = computed(() => state.config?.shared_color || null)
 const showIcon = ref(false)
@@ -415,6 +420,14 @@ function savePeople(people) {
 // Для разовых событий «вся серия» и «только этот день» — одно и то же, храним как серию.
 function setEscort(role, person, forceScope) {
   const sc = forceScope || (e.value.recurring ? scope.value : 'series')
+  if (offline.value) {
+    try {
+      queueCloud({ type: 'escort', uid: e.value.uid, occurrence: sc === 'once' ? e.value.start : null, role, person })
+      close()
+      toast('Изменение поездки в очереди')
+    } catch (err) { error.value = err.message }
+    return
+  }
   // Сразу показываем выбор, не дожидаясь сервера; если не получится — карточка перечитается и вернёт как было.
   const info = e.value.escort?.[role]
   if (info && person !== null && ['dropoff', 'pickup'].includes(role)) {
@@ -431,7 +444,7 @@ function setMode(mode) {
 }
 function resetMode() {
   const sc = e.value.escort.mode_scope || 'series'
-  return run(() => api.setEscort(e.value.uid, sc === 'once' ? e.value.start : null, 'mode', null))
+  return setEscort('mode', null, sc)
 }
 
 const canEdit = computed(() => !!e.value && !e.value.private && !e.value.duty && !e.value.birthday && !!writableCal(e.value))
@@ -477,7 +490,7 @@ async function toggleStar() {
   e.value.star = on
   haptic('tap')
   await run(() => api.setEventStar(e.value.uid, on))
-  toast(on ? 'Отмечено как важное — обратный отсчёт на «Сегодня»' : 'Больше не важное')
+  if (!error.value) toast(on ? 'Отмечено как важное — обратный отсчёт на «Сегодня»' : 'Больше не важное')
 }
 
 // --- замена водителя одной кнопкой ---

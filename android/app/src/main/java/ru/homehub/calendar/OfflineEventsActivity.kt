@@ -17,7 +17,7 @@ class OfflineEventsActivity : Activity() {
     private var last = ""
     private val poll = object : Runnable {
         override fun run() {
-            if (Prefs(this@OfflineEventsActivity).cacheScope != scope) { finish(); return }
+            if (Prefs(this@OfflineEventsActivity).let { it.cacheScope != scope || it.sessionLocked }) { finish(); return }
             render()
             root.postDelayed(this, 2500)
         }

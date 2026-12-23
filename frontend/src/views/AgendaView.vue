@@ -26,7 +26,10 @@
       </button>
     </section>
     <p v-if="touch && groups.length" class="faint swipe-hint">Проведите по событию влево — перенести на завтра.</p>
-    <div v-if="!groups.length && loaded" class="empty-box">
+    <div v-if="!coveredDay(start) || !coveredDay(addDays(start, total - 1))" class="empty-box">
+      <span>Без связи доступны только сохранённые дни.</span>
+    </div>
+    <div v-else-if="!groups.length && loaded" class="empty-box">
       <strong>В ближайшие {{ total }} дней свободно</strong>
       <span>Событий у выбранных людей нет. Добавьте новое кнопкой «+» или посмотрите дальше.</span>
     </div>
@@ -35,6 +38,7 @@
 </template>
 
 <script setup>
+import { coveredDay } from '../lib/androidSnapshot'
 import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed, ref } from 'vue'

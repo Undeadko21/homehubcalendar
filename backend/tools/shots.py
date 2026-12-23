@@ -19,7 +19,7 @@
     push            «Напоминания» → блок «Уведомления в этом браузере» (прокручено вниз); push-dismiss — включение,
                     а браузер не дал разрешения (окно закрыто); push-on — включено (подписка подставлена)
     feedback        «Состояние» → «Сообщить о проблеме»: открытая форма с длинным текстом; feedback-sent — после отправки двух сообщений
-    offline         офлайн-экран Android (assets/offline) на снимке этого сервера; offline-err — с ошибкой синхронизации
+    offline         основной экран Android на снимке этого сервера; offline-err — без снимка
 
 Нужно: собранный фронт (`cd frontend && npm run build`) и playwright с chromium (`python -m playwright install chromium`).
 Поднимает сервер на временной базе с демо-календарями (tools/make_demo.py), ничего не трогает в настоящих данных.
@@ -44,7 +44,6 @@ DIST = ROOT / "frontend" / "dist"
 VIEWS = ["today", "timeline", "week", "month", "family", "agenda", "lists", "free", "search", "settings"]
 DEVICES = {"phone": {"width": 390, "height": 844, "mobile": True}, "narrow": {"width": 320, "height": 640, "mobile": True},
            "desktop": {"width": 1280, "height": 860, "mobile": False}, "desktop-narrow": {"width": 760, "height": 800, "mobile": False}}
-OFFLINE = ROOT / "android/app/src/main/assets/offline/index.html"
 
 
 def _open(page, url: str, view: str, q: str) -> None:
@@ -155,10 +154,13 @@ def scene(page, name: str, url: str, q: str, desktop: bool) -> str | None:
         page.locator("text=Сообщить о проблеме").scroll_into_view_if_needed()
     elif name in ("offline", "offline-err"):
         snap = json.loads(urllib.request.urlopen(url + "/api/snapshot", timeout=30).read())
-        status = {"error": "нет связи с Яндекс.Диском (timeout)"} if name == "offline-err" else {}
-        page.add_init_script("window.HomeHubApp = { getSnapshot: () => %s, getPending: () => '[]', syncStatus: () => %s, syncNow(){}, retryHome(){} }"
-                             % (json.dumps(json.dumps(snap, ensure_ascii=False)), json.dumps(json.dumps(status, ensure_ascii=False))))
-        page.goto(OFFLINE.as_uri())
+        page.add_init_script("""
+            Object.defineProperty(navigator, 'userAgent', {value: 'HomeHubApp/2.16.0'})
+            window.HomeHubApp = { unifiedScope: () => 'demo', getSnapshot: () => %s,
+              eventQueueCount: () => 0, getPending: () => '[]', syncNow(){}, setSessionLocked(){} }
+        """ % json.dumps(json.dumps(snap, ensure_ascii=False) if name == "offline" else ""))
+        page.route("**/api/**", lambda route: route.abort())
+        page.goto(f"{url}/?view=today&nointro{q}")
     else:
         raise SystemExit(f"неизвестная сцена: {name}")
     page.wait_for_timeout(500)
@@ -233,10 +235,9 @@ def main() -> None:
     ap.add_argument("--url", help="снимать уже запущенный сервер (песочница прода, tools/sandbox.py) вместо демо")
     a = ap.parse_args()
     if a.root:   # снимать другую копию проекта этим же инструментом (эталон в visual_diff.py)
-        global ROOT, DIST, OFFLINE
+        global ROOT, DIST
         ROOT = Path(a.root).resolve()
         DIST = ROOT / "frontend" / "dist"
-        OFFLINE = ROOT / "android/app/src/main/assets/offline/index.html"
     if not (DIST / "index.html").exists():
         raise SystemExit("нет frontend/dist — сначала: cd frontend && npm run build")
     from playwright import sync_api

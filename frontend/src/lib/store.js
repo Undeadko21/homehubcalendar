@@ -1,12 +1,23 @@
 // Общее состояние приложения: настройки, фильтр людей, загрузка событий.
 import { reactive, computed, nextTick } from 'vue'
-import { api, CLIENT_ID, setAuthHandler } from './api'
+import { api, net, CLIENT_ID, setAuthHandler } from './api'
+import { unifiedAndroid, scopedKey, sessionLocked, snapshotConfig, snapshotEvents } from './androidSnapshot'
+import { queueCloud, pendingPhrases } from './androidPending'
 import { isoLocal, isoDate } from './dates'
 
-const LS_KEY = 'homecal.prefs'
+const LS_KEY = scopedKey('homecal.prefs')
 
 function loadPrefs() {
-  try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}') } catch { return {} }
+  try {
+    if (unifiedAndroid && !localStorage.getItem(LS_KEY)) {
+      const legacy = localStorage.getItem('homecal.prefs')
+      if (legacy) {
+        localStorage.setItem(LS_KEY, legacy)
+        localStorage.removeItem('homecal.prefs')
+      }
+    }
+    return JSON.parse(localStorage.getItem(LS_KEY) || '{}')
+  } catch { return {} }
 }
 export function savePrefs() {
   try {
@@ -15,8 +26,8 @@ export function savePrefs() {
   } catch {}
 }
 
-const CFG_KEY = 'homecal.config'
-const EV_KEY = 'homecal.events'
+const CFG_KEY = scopedKey('homecal.config')
+const EV_KEY = scopedKey('homecal.events')
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback }
 }
@@ -32,7 +43,7 @@ function forgetCached() {
 const app = /HomeHubApp\/\S+(?: \((iPhone|Mac)\))?$/.exec(globalThis.navigator?.userAgent || '')
 export const calendarDevice = app ? (app[1] || 'Android') : ''
 export const androidApp = calendarDevice === 'Android'
-const calendarKey = `homecal.${calendarDevice.toLowerCase()}.hiddenCalendars`
+const calendarKey = scopedKey(`homecal.${calendarDevice.toLowerCase()}.hiddenCalendars`)
 function readDeviceCalendars() {
   if (calendarDevice !== 'Android') return globalThis.window?.HomeHubIPhoneHiddenCalendars
   try { return JSON.parse(window.HomeHubApp?.getHiddenCalendars?.() ?? 'null') }
@@ -45,9 +56,9 @@ const prefs = loadPrefs()
 const params = new URLSearchParams(location.search)
 
 export const state = reactive({
-  config: readJson(CFG_KEY, null), // прошлые настройки — экран рисуется сразу, свежие подтянутся
+  config: sessionLocked() ? null : readJson(CFG_KEY, null) || snapshotConfig(), // прошлые настройки — экран рисуется сразу, свежие подтянутся
   error: null,
-  needLogin: false,
+  needLogin: sessionLocked(),
   // На телефоне приложение открывается на месяце, как Календарь на iPhone.
   view: params.get('view') || (params.has('kiosk') ? prefs.view : androidApp ? 'today' : (typeof matchMedia === 'function' && matchMedia('(max-width: 599px)').matches ? 'month' : prefs.view)) || 'today',
   kiosk: params.has('kiosk'),
@@ -74,7 +85,7 @@ export const state = reactive({
   listsRev: 0, // списки изменились не на странице списков — перечитать
   textSize: params.get('size') || prefs.textSize || 'normal', // compact | normal | large
   initials: params.has('initials') ? params.get('initials') !== '0' : !!prefs.initials, // буква человека на плашке (не только цвет)
-  onboarded: !!prefs.onboarded, // знакомство пройдено на этом устройстве
+  onboarded: !!prefs.onboarded || (unifiedAndroid && !!snapshotConfig()), // знакомство пройдено на этом устройстве
   onboarding: false,
   haptics: prefs.haptics !== false, // отклик (вибрация) на важные нажатия
   icons: params.has('icons') ? params.get('icons') !== '0' : prefs.iconsV === 2 ? !!prefs.icons : true, // значки событий 🏊 🩺 🎂; с v0.20 включены по умолчанию (iconsV)
@@ -156,15 +167,21 @@ export function openQuickEvent(year, month, day) {
 }
 
 export function newEvent(date, template) {
+  if (unifiedAndroid && net.offline) return window.HomeHubApp.openOfflineEvents()
   state.editor = { date: date || state.cursor, ...(template ? { template } : {}) }
 }
 // Новое событие на отрезок, протянутый пальцем/мышью по пустому месту сетки (+ чья колонка).
 export function newEventAt(start, end, people, allDay = false) {
+  if (unifiedAndroid && net.offline) return window.HomeHubApp.openOfflineEvents()
   state.editor = { date: start, end, ...(allDay ? { allDay: true } : {}), ...(people?.length ? { people } : {}) }
 }
 // Быстрый выбор водителя по значку «🚗?» на плашке — без карточки события.
 export function openDriverPick(e) { state.driverPick = e?.duty ? e.duty.parent : e }
-export function editEvent(e) { state.editor = { event: e } }
+export function editEvent(e) {
+  if (unifiedAndroid && net.offline) return window.HomeHubApp.openOfflineEvents()
+  if (e._snapshot) return toast('Откройте событие заново после обновления.')
+  state.editor = { event: e }
+}
 
 export function openEvent(e) {
   // Поездка («Отвезти Марка…») открывает карточку исходного события ребёнка.
@@ -193,6 +210,13 @@ export function goToDay(date) {
 // Единое «Быстро»: сервер решает, событие это, дело или покупка. Событие открывается в форме для проверки,
 // дело и покупки добавляются сразу (с «Отменить»). Возвращает вид того, что получилось.
 export async function quickAdd(text, date, draft) {
+  if (unifiedAndroid && net.offline) {
+    if (draft) throw new Error('Без связи не удалось разобрать фразу. Черновик сохранён на экране.')
+    queueCloud({ type: 'event_quick', text })
+    toast('Фраза в очереди. Сервер разберёт её после подключения.')
+    return 'queued'
+  }
+  if (unifiedAndroid && pendingPhrases().some((p) => p.text === text)) throw new Error('Эта фраза уже в очереди.')
   const r = await api.quick(text)
   if (r.kind !== 'event') import('./haptic').then((m) => m.haptic('success'))
   if (r.kind === 'event') {
@@ -248,6 +272,11 @@ export function driverFixes(e) {
 }
 // Для повторяющихся — только на этот день (замена обычно разовая).
 export async function setDriver(e, role, person) {
+  if (unifiedAndroid && net.offline) {
+    queueCloud({ type: 'escort', uid: e.uid, occurrence: e.recurring ? e.start : null, role, person })
+    toast('Назначение в очереди')
+    return 'queued'
+  }
   await api.setEscort(e.uid, e.recurring ? e.start : null, role, person)
   import('./haptic').then((m) => m.haptic('success'))
   await reload()
@@ -351,12 +380,21 @@ export function isEventVisible(e) {
   return calendarEventVisible(e) && e.people.some((id) => !state.hiddenPeople.includes(id))
 }
 
-setAuthHandler(() => { state.needLogin = true; state.config = null })
+setAuthHandler(() => {
+  state.needLogin = true
+  state.config = null
+  if (unifiedAndroid) {
+    forgetCached()
+    cache.clear()
+    state.selected = state.driverPick = state.editor = state.toast = null
+    state.quickAdd = false
+  }
+})
 
 export async function loadConfig() {
   try {
     state.config = await api.config()
-    writeJson(CFG_KEY, state.config)
+    if (!unifiedAndroid || !net.offline) writeJson(CFG_KEY, state.config)
     state.error = null
     state.needLogin = false
     if (state.config.title) document.title = state.config.title
@@ -386,11 +424,17 @@ export function fetchRange(start, end) {
   const key = `${state.revision}|${+start}|${+end}`
   if (cache.has(key)) return cache.get(key)
   const ckey = `${isoLocal(start)}|${isoLocal(end)}`
-  const events = api.events(isoLocal(start), isoLocal(end))
-  events.then((list) => saveEventsCache(ckey, list)).catch(() => {})
+  const previous = sessionLocked() ? null : readJson(EV_KEY, {})[ckey]?.list
+  const local = () => snapshotEvents(start, end, previous || []) || previous || null
+  const events = api.events(isoLocal(start), isoLocal(end)).then((list) =>
+    unifiedAndroid && net.offline && previous ? (local() || list) : list)
+  events.then((list) => {
+    if (!unifiedAndroid || (!net.offline && !sessionLocked())) saveEventsCache(ckey, list)
+  }).catch(() => {})
   const holidays = api.holidays(isoDate(start), isoDate(end)).catch(() => [])
   // cached — прошлый ответ для этого диапазона: показываем сразу, пока идёт запрос.
-  const entry = { events, holidays, cached: readJson(EV_KEY, {})[ckey]?.list || null }
+  const cached = unifiedAndroid && net.offline ? local() : previous || snapshotEvents(start, end)
+  const entry = { events, holidays, cached }
   cache.set(key, entry)
   events.catch(() => cache.delete(key))
   if (cache.size > 30) cache.delete(cache.keys().next().value)
@@ -461,6 +505,12 @@ export async function syncNow() {
   await reload()
 }
 
+export function refreshSavedData() {
+  cache.clear()
+  state.revision++
+  state.listsRev++
+}
+
 let lastReloadAt = 0
 
 export async function reload() {
@@ -470,5 +520,6 @@ export async function reload() {
   cache.clear()
   await loadConfig()
   await refreshStatus()
+  if (unifiedAndroid && !net.offline && state.selected?._snapshot) await refreshSelected().catch(() => {})
   state.revision++
 }
