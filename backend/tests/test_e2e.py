@@ -566,3 +566,45 @@ def test_android_same_screen_offline_then_online(stack):
         assert pg.locator(".tabbar button.on").inner_text() == "Списки"
         assert pg.evaluate("JSON.parse(HomeHubApp.getPending()).map(o=>o.id)") == ["old0", "old1", "new"]
         browser.close()
+
+
+@pytest.mark.parametrize("width,theme", [(440, "dark"), (375, "light")])
+def test_iphone_today(page, stack, width, theme):
+    from playwright.sync_api import expect
+
+    with page.context.browser.new_context(
+        viewport={"width": width, "height": 878}, is_mobile=True, has_touch=True, color_scheme=theme,
+        timezone_id="Asia/Yekaterinburg", user_agent="Mozilla/5.0 (iPhone) HomeHubApp/1.9.0 (iPhone)",
+        service_workers="block",
+    ) as phone:
+        phone.add_init_script("localStorage.setItem('homecal.prefs', JSON.stringify({ onboarded: true }))")
+        client = phone.new_page()
+        day = datetime.fromisoformat(stack["event_day"])
+        client.clock.set_fixed_time(datetime.fromisoformat(stack["event_day"] + "T08:00:00+05:00"))
+        task = {"id": 71, "text": "Забрать заказ", "due": stack["event_day"], "done": False}
+        later = {**task, "id": 72, "text": "Вернуть книги", "due": (day + timedelta(days=1)).date().isoformat()}
+        def finish(route):
+            assert route.request.method == "PATCH"
+            task.update(route.request.post_data_json)
+            route.fulfill(json={"ok": True})
+        client.route("**/api/lists", lambda r: r.fulfill(json=[{"name": "Дом", "items": [task, later]}]))
+        client.route("**/api/items/71", finish)
+        client.route("**/api/events?*", lambda r: r.fulfill(json=[{
+            "id": "yoga", "title": "Йога", "all_day": False, "people": ["anna"], "calendars": ["a"],
+            "start": stack["event_day"] + "T10:00:00+05:00", "end": stack["event_day"] + "T11:00:00+05:00",
+        }]))
+        client.goto(stack["url"])
+        expect(client.locator(".dates button")).to_have_count(7)
+        expect(client.locator(".nn")).to_contain_text("Йога")
+        expect(client.locator(".day-tasks")).to_contain_text("Забрать заказ")
+        assert client.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        client.locator(".dates button").nth(1).click()
+        expect(client.locator(".day-tasks")).to_contain_text("Вернуть книги")
+        client.locator(".tabbar").get_by_text("Сегодня").click()
+        client.get_by_role("button", name="Выполнить Забрать заказ").click()
+        expect(client.locator(".day-tasks")).to_have_count(0)
+        assert task["done"]
+        grid = client.locator(".day-switch").get_by_text("Сетка")
+        grid.click()
+        client.reload()
+        expect(grid).to_have_attribute("aria-pressed", "true")

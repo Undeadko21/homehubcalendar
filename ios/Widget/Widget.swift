@@ -538,7 +538,6 @@ struct EventChip: View {
     }
 }
 
-@main
 struct CalendarWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "HomeHubCalendarWidget", intent: CalendarIntent.self, provider: Provider()) { entry in

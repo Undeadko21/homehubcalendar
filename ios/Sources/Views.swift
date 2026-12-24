@@ -6,10 +6,12 @@ import HomeHubCore
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @EnvironmentObject private var live: LiveController
+    @State private var liveKey = ""
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
-        case next, settings, offline
+        case next, settings, offline, activity
         var id: String { rawValue }
     }
 
@@ -38,9 +40,26 @@ struct RootView: View {
         }
         .sheet(item: $sheet) { which in
             switch which {
+            case .activity:
+                if let row = live.entries(model).first(where: { $0.id == liveKey }) {
+                    LiveDetails(model: model, row: row)
+                } else {
+                    VStack(spacing: 16) {
+                        Text("Событие закончилось или недоступно")
+                        Button("К календарю") { sheet = nil }
+                    }
+                }
             case .offline: OfflineEditor(model: model).id(model.revision)
             case .next: NextSheet(model: model)
             case .settings: SettingsSheet(model: model)
+            }
+        }
+        .onOpenURL { url in
+            if url.scheme == "homehub", url.host == "live" {
+                liveKey = url.lastPathComponent
+                sheet = .activity
+            } else if model.connect(url: url) {
+                sheet = nil
             }
         }
         .onAppear { if !model.configured { sheet = .settings } }
@@ -48,7 +67,7 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         if model.webOK, let url = model.webBase {
-            WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars) { [revision = model.revision] keys in
+            WebView(url: url, reloadToken: model.reloadToken, hiddenCalendars: model.hiddenCalendars, locked: $live.locked) { [revision = model.revision] keys in
                 guard model.revision == revision else { return }
                 if model.hiddenCalendars != keys { model.hiddenCalendars = keys }
             }.id(model.revision)
@@ -151,6 +170,7 @@ struct NextSheet: View {
 // MARK: - Подключение и настройки
 
 struct SettingsSheet: View {
+    @EnvironmentObject private var live: LiveController
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var copied = ""
@@ -177,6 +197,13 @@ struct SettingsSheet: View {
                         Button("Проверить") { Task { await model.refresh() } }
                     }
                     if let e = model.error { Text(e).font(.caption).foregroundStyle(.red) }
+                }
+                if #available(iOS 17, *) {
+                    Section {
+                        NavigationLink("Live Activities и Dynamic Island") {
+                            LiveSettings(model: model, live: live)
+                        }
+                    }
                 }
                 Section(header: Text("Виджет"), footer: Text("Подержите палец на виджете → «Изменить виджет» → вставьте код в поле «Код подключения», а в «Адрес сервера» — адрес календаря. У каждого виджета настройки свои.")) {
                     Button(copied == "code" ? "Код скопирован" : "Скопировать код для виджета") { copy(model.code, mark: "code") }

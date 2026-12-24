@@ -7,6 +7,7 @@ struct WebView: UIViewRepresentable {
     let url: URL
     let reloadToken: Int
     let hiddenCalendars: Set<String>?
+    @Binding var locked: Bool
     let onHiddenCalendars: (Set<String>) -> Void
 
     private static let calendarHandler = "homeHubHiddenCalendars"
@@ -20,6 +21,7 @@ struct WebView: UIViewRepresentable {
         config.applicationNameForUserAgent = "HomeHubApp/\(version) (iPhone)"
         config.userContentController.add(context.coordinator, name: Self.calendarHandler)
         applyCalendarScript(config.userContentController)
+        context.coordinator.locked = $locked
         context.coordinator.hiddenCalendars = hiddenCalendars
         context.coordinator.onHiddenCalendars = onHiddenCalendars
         let web = WKWebView(frame: .zero, configuration: config)
@@ -77,6 +79,7 @@ struct WebView: UIViewRepresentable {
         var baseURL: URL?
         var lastToken = 0
         var hiddenCalendars: Set<String>?
+        var locked: Binding<Bool>?
         var onHiddenCalendars: ((Set<String>) -> Void)?
 
         private func origin(_ url: URL?) -> URLComponents? {
@@ -91,11 +94,12 @@ struct WebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == WebView.calendarHandler, message.frameInfo.isMainFrame,
-                  let expected = origin(baseURL), let actual = origin(message.frameInfo.request.url),
-                  let keys = message.body as? [String] else { return }
+                  let expected = origin(baseURL), let actual = origin(message.frameInfo.request.url) else { return }
             let upgraded = expected.scheme == "http" && expected.port == 80
                 && actual.scheme == "https" && actual.port == 443 && actual.host == expected.host
-            if actual == expected || upgraded { onHiddenCalendars?(Set(keys)) }
+            guard actual == expected || upgraded else { return }
+            if let keys = message.body as? [String] { onHiddenCalendars?(Set(keys)) }
+            if let flag = (message.body as? [String: Bool])?["locked"] { locked?.wrappedValue = flag }
         }
         weak var web: WKWebView?
 
