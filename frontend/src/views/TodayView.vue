@@ -1,6 +1,6 @@
 <template>
-  <div class="today" :class="{ kiosk: state.kiosk, android }">
-    <div v-if="android" class="day-switch">
+  <div class="today" :class="{ kiosk: state.kiosk, phone }">
+    <div v-if="phone" class="day-switch">
       <div class="dates" role="group" aria-label="Дни недели">
         <button v-for="d in week" :key="isoDate(d)" :aria-label="formatDayLong(d)" :aria-pressed="sameDay(day, d)"
                 :class="{ current: sameDay(d, now) }" @click="state.cursor = d">
@@ -23,7 +23,9 @@
 
     <NowNext v-if="isToday && !state.kiosk" :events="todays" :now="now" />
 
-    <details v-if="android && clashes.length" :key="'overlap-' + isoDate(day)" class="brief overlaps">
+    <DayTasks v-if="calendarDevice === 'iPhone' && phone" :date="isoDate(day)" :today="isToday" />
+
+    <details v-if="phone && clashes.length" :key="'overlap-' + isoDate(day)" class="brief overlaps">
       <summary>Пересечения в расписании · {{ clashes.length }}</summary>
       <div v-for="pair in clashes" :key="pair.key" class="pair">
         <strong>{{ pair.time }}</strong>
@@ -107,7 +109,7 @@
     <Skeleton v-if="!loaded && !todays.length" blocks :rows="3" class="sk" />
     <p v-if="!coveredDay(day) && !todays.length" class="empty">На эту дату нет сохранённых данных.</p>
     <section v-else ref="daySec" class="day-section">
-      <DayList v-if="android && !grid && columns.length" :key="isoDate(day)" :day="day" :now="now" :events="todays" />
+      <DayList v-if="phone && !grid && columns.length" :key="isoDate(day)" :day="day" :now="now" :events="todays" />
       <DayGrid v-else-if="columns.length" :columns="columns" :day="day" :now="now" />
       <p v-else class="empty">Выберите хотя бы одного человека в списке «Люди».</p>
     </section>
@@ -126,7 +128,8 @@ import Ico from '../components/Ico.vue'
 import Skeleton from '../components/Skeleton.vue'
 import { titleWithIcon } from '../lib/icons'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { androidApp, state, countsAsBusy, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
+import DayTasks from '../components/DayTasks.vue'
+import { phoneAgenda, calendarDevice, state, countsAsBusy, visiblePeople, openEvent, quickAdd, toast, goToDay, isEventVisible, driverFixes, setDriver, newEvent } from '../lib/store'
 import { api, net } from '../lib/api'
 import { pendingPhrases } from '../lib/androidPending'
 import { coveredDay, unifiedAndroid } from '../lib/androidSnapshot'
@@ -157,13 +160,14 @@ import BirthdayStrip from '../components/BirthdayStrip.vue'
 import CountdownStrip from '../components/CountdownStrip.vue'
 import MicButton from '../components/MicButton.vue'
 
-const android = androidApp && !state.kiosk
+const phone = phoneAgenda && !state.kiosk
+const modeKey = 'homecal.' + calendarDevice.toLowerCase() + '.dayMode'
 const week = computed(() => Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(day.value), i)))
 const grid = ref(false)
-if (android) {
-  try { grid.value = localStorage.getItem('homecal.android.dayMode') === 'grid' } catch {}
+if (phone) {
+  try { grid.value = localStorage.getItem(modeKey) === 'grid' } catch {}
   watch(grid, (on) => {
-    try { localStorage.setItem('homecal.android.dayMode', on ? 'grid' : 'list') } catch {}
+    try { localStorage.setItem(modeKey, on ? 'grid' : 'list') } catch {}
   })
 }
 const now = ref(new Date())
@@ -179,7 +183,7 @@ const { events, holidayMap, loaded } = useRange(() => ({ start: day.value, end: 
 // На телефоне при открытии «Сегодня» сразу показываем сетку дня, а не часы и погоду над ней.
 let scrolled = false
 function toGrid() {
-  if (android || scrolled || !daySec.value || !isToday.value || state.kiosk || window.innerWidth >= 900) return
+  if (phone || scrolled || !daySec.value || !isToday.value || state.kiosk || window.innerWidth >= 900) return
   scrolled = true
   // шапка при прокрутке дальше 140 px сворачивается (~80 px) — считаем отступ под ту высоту, что будет после прокрутки
   const full = document.querySelector('.toolbar')?.offsetHeight || 118
@@ -251,7 +255,7 @@ const tomorrow = computed(() =>
     !(e.all_day && overlaps(e, day.value, addDays(day.value, 1)))),
 )
 
-const evening = computed(() => android && isToday.value && now.value.getHours() >= 18)
+const evening = computed(() => phone && isToday.value && now.value.getHours() >= 18)
 const timed = (list) => list.filter((e) => !e.all_day && !e.absent)
   .map((e) => ({ e, ...eventRange(e) })).sort((a, b) => a.start - b.start)
 const firstTomorrow = computed(() => timed(tomorrow.value).find((item) => item.start >= nextDay.value))
@@ -383,20 +387,20 @@ const trips = computed(() =>
 }
 .kiosk .today { padding: 28px 32px; max-width: none; }
 
-.today.android { gap: 16px; }
-.android .day-switch { order: -5; display: grid; gap: 12px; }
+.today.phone { gap: 16px; }
+.phone .day-switch { order: -5; display: grid; gap: 12px; }
 .brief { order: -4; border-radius: 14px; background: var(--surface); padding: 0 14px; overflow-wrap: anywhere; }
 .brief summary { padding: 14px 0; cursor: pointer; font-weight: 600; }
 .brief summary small { display: block; margin-top: 5px; font-weight: 400; color: var(--ink-2); }
 .brief .next-list { padding-bottom: 12px; }
 .pair { border-top: 1px solid var(--line); padding: 10px 0; }
 .pair button { display: block; width: 100%; text-align: left; min-height: 44px; border: 0; background: none; color: var(--tint); }
-.android .nn { order: -4; max-width: none; }
-.android .nn :deep(.ln) { padding: 14px; overflow-wrap: anywhere; }
-.android .nn :deep(.v .p) { white-space: normal; }
-.android .day-section, .android .free-day, .android .sk { order: -3; }
-.android .trips { order: -2; }
-.android .next { order: -1; }
+.phone .nn { order: -4; max-width: none; }
+.phone .nn :deep(.ln) { padding: 14px; overflow-wrap: anywhere; }
+.phone .nn :deep(.v .p) { white-space: normal; }
+.phone .day-section, .phone .free-day, .phone .sk { order: -3; }
+.phone .trips { order: -2; }
+.phone .next { order: -1; }
 .day-switch .seg button { flex: 1; min-height: 40px; }
 .dates { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .dates button { display: grid; justify-items: center; gap: 3px; border: 0; padding: 3px 0; background: none; color: var(--ink-2); font-size: 12px; text-transform: uppercase; }

@@ -134,7 +134,7 @@
 
       <!-- Нижние вкладки (телефон) -->
       <nav v-if="!state.kiosk" class="tabbar" aria-label="Разделы">
-        <button :class="{ on: state.view === 'today' }" @click="androidApp && (state.cursor = new Date()); setView('today')"><IconToday :day="new Date().getDate()" /><span>Сегодня</span></button>
+        <button :class="{ on: state.view === 'today' }" @click="phoneAgenda && (state.cursor = new Date()); setView('today')"><IconToday :day="new Date().getDate()" /><span>Сегодня</span></button>
         <button :class="{ on: isCalTab }" @click="setView(state.calView)"><IconCal /><span>Календарь</span></button>
         <button v-if="!androidApp" :class="{ on: state.view === 'free' }" @click="setView('free')"><IconFree /><span>Свободно</span></button>
         <button :class="{ on: state.view === 'lists' }" @click="setView('lists')"><IconList /><span>Списки</span></button>
@@ -187,7 +187,7 @@
 <script setup>
 import Ico from './components/Ico.vue'
 import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { androidApp, state, loadConfig, refreshSavedData, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, openQuickEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
+import { androidApp, phoneAgenda, calendarDevice, state, loadConfig, refreshSavedData, setView, refreshStatus, syncNow, reload, connectLive, CAL_VIEWS, weekDays, screen, animate, toast, newEvent, openQuickEvent, writableCalendars, hasOpenDraft, applyUiUpdate, checkUiVersion } from './lib/store'
 import { api, net } from './lib/api'
 import { unifiedAndroid, readSnapshot, saved, snapshotConfig, coveredDay } from './lib/androidSnapshot'
 import { haptic } from './lib/haptic'
@@ -265,6 +265,11 @@ const IconToday = (props) => h('svg', { viewBox: '0 0 24 24', class: 'ico', 'ari
 const more = ref(false)
 const toolbarEl = ref(null)
 let ro
+if (calendarDevice === 'iPhone') {
+  watch(() => state.needLogin, (locked) => {
+    window.webkit?.messageHandlers?.homeHubHiddenCalendars?.postMessage({ locked: !!locked })
+  })
+}
 watch(toolbarEl, (el) => {
   ro?.disconnect()
   if (!el) return
@@ -515,6 +520,9 @@ onMounted(async () => {
   if (!screen.narrow) (window.requestIdleCallback || ((f) => setTimeout(f, 2500)))(() => loadCalendar().catch(() => {}))
   setTimeout(() => { try { sessionStorage.removeItem('homecal.chunkReload') } catch { /* ок */ } }, 15000)
   await loadConfig()
+  if (calendarDevice === 'iPhone' && state.config && !state.needLogin && !net.offline) {
+    window.webkit?.messageHandlers?.homeHubHiddenCalendars?.postMessage({ locked: false })
+  }
   const shortcut = androidApp && new URLSearchParams(location.search).get('shortcut')
   if (shortcut && !state.needLogin) {
     history.replaceState(history.state, '', location.pathname)
@@ -724,6 +732,9 @@ onUnmounted(() => {
   }
   .tabbar button.on { color: var(--tint); }
   .tabbar :deep(.ico) { width: 26px; height: 26px; }
+}
+@media (max-width: 359px) {
+  .tabbar button { padding-inline: 0; min-width: 0; font-size: 9px; }
 }
 :deep(.ico) { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .kiosk .content { padding-top: 0; }

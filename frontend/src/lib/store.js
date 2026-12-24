@@ -43,6 +43,7 @@ function forgetCached() {
 const app = /HomeHubApp\/\S+(?: \((iPhone|Mac)\))?$/.exec(globalThis.navigator?.userAgent || '')
 export const calendarDevice = app ? (app[1] || 'Android') : ''
 export const androidApp = calendarDevice === 'Android'
+export const phoneAgenda = androidApp || calendarDevice === 'iPhone'
 const calendarKey = scopedKey(`homecal.${calendarDevice.toLowerCase()}.hiddenCalendars`)
 function readDeviceCalendars() {
   if (calendarDevice !== 'Android') return globalThis.window?.HomeHubIPhoneHiddenCalendars
@@ -59,8 +60,8 @@ export const state = reactive({
   config: sessionLocked() ? null : readJson(CFG_KEY, null) || snapshotConfig(), // прошлые настройки — экран рисуется сразу, свежие подтянутся
   error: null,
   needLogin: sessionLocked(),
-  // На телефоне приложение открывается на месяце, как Календарь на iPhone.
-  view: params.get('view') || (params.has('kiosk') ? prefs.view : androidApp ? 'today' : (typeof matchMedia === 'function' && matchMedia('(max-width: 599px)').matches ? 'month' : prefs.view)) || 'today',
+  // В приложении открываем день, в мобильном браузере — месяц.
+  view: params.get('view') || (params.has('kiosk') ? prefs.view : phoneAgenda ? 'today' : (typeof matchMedia === 'function' && matchMedia('(max-width: 599px)').matches ? 'month' : prefs.view)) || 'today',
   kiosk: params.has('kiosk'),
   cursor: new Date(), // дата, вокруг которой строится текущий вид
   hiddenPeople: prefs.hiddenPeople || [],

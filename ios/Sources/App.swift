@@ -35,13 +35,18 @@ func scheduleBackgroundRefresh() {
 @main
 struct HomeHubApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var live = LiveController()
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
-                .onOpenURL { url in model.connect(url: url) }
+                .environmentObject(live)
+                .task(id: LiveTrigger(now: model.now, updated: model.lastUpdate, revision: model.revision,
+                                      hidden: model.hiddenCalendars, options: live.options, locked: live.locked, phase: phase)) {
+                    await live.sync(model, foreground: phase == .active)
+                }
         }
         .onChange(of: phase) { newPhase in
             if newPhase == .active {
@@ -55,6 +60,17 @@ struct HomeHubApp: App {
         .backgroundTask(.appRefresh(refreshTaskID)) {
             scheduleBackgroundRefresh()
             await model.refresh()
+            await live.sync(model, foreground: false)
         }
     }
+}
+
+private struct LiveTrigger: Equatable {
+    let now: Date
+    let updated: Date?
+    let revision: Int
+    let hidden: Set<String>?
+    let options: LiveOptions
+    let locked: Bool
+    let phase: ScenePhase
 }

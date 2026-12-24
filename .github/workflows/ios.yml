@@ -12,8 +12,14 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - name: Проверка расписания Live Activities
+        run: |
+          swiftc macos/Sources/HomeHubCore/*.swift ios/Sources/LivePlan.swift ios/Tests/LivePlanTests.swift -o "$RUNNER_TEMP/live-plan"
+          "$RUNNER_TEMP/live-plan"
       - name: XcodeGen
         run: brew install xcodegen
       - name: Сборка без подписи (AltStore подпишет Apple ID на самом телефоне)
@@ -42,6 +48,8 @@ jobs:
           with ZipFile('ios/HomeHub-Calendar.ipa') as ipa:
               for name in (f'{app}/Info.plist', f'{app}/PlugIns/HomeHubWidget.appex/Info.plist'):
                   info = plistlib.loads(ipa.read(name))
+                  if name == f'{app}/Info.plist' and not info.get("NSSupportsLiveActivities"):
+                      raise SystemExit("Live Activities выключены в IPA")
                   actual = (info.get('CFBundleShortVersionString'), info.get('CFBundleVersion'))
                   if actual != expected:
                       raise SystemExit(f'{name}: {actual!r}, ожидалось {expected!r}')

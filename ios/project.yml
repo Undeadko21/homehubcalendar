@@ -14,6 +14,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: Shared
       # Общая логика с приложением для Mac: расшифровка снимка, «что дальше», модель, уведомления.
       - path: ../macos/Sources/HomeHubCore
       - path: ../macos/Sources/HomeHubMac/AppModel.swift
@@ -33,6 +34,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UIBackgroundModes: [fetch]
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: ru.homehub.calendar.connect
             CFBundleURLSchemes: [homehub]
@@ -51,6 +53,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Widget
+      - path: Shared
       - path: ../macos/Sources/HomeHubMac/EventStripe.swift
       - path: ../macos/Sources/HomeHubCore
     info:
