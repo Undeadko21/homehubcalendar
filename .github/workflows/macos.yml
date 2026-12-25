@@ -19,7 +19,9 @@ jobs:
       - name: Тесты
         run: cd macos && swift test
       - name: Сборка приложения
-        run: macos/build-app.sh
+        run: |
+          command -v xcodegen || brew install xcodegen
+          macos/build-app.sh
       - uses: actions/upload-artifact@v4
         with:
           name: HomeHub-Calendar-mac

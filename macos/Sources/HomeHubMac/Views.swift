@@ -245,6 +245,16 @@ struct SettingsForm: View {
             }
             if !compact {
                 if !model.people.isEmpty {
+                    Section("Siri и «Команды»") {
+                        Picker("Мой профиль", selection: $model.siriPerson) {
+                            Text("Не выбран").tag("")
+                            ForEach(model.people) { person in
+                                Text(label(person)).tag(person.id)
+                            }
+                        }
+                        Text("Скажите «Проверь Домашний календарь». Siri назовёт число событий за сегодня без скрытых календарей.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Section("Чьи события в строке меню") {
                         ForEach(model.people) { p in
                             Toggle(label(p), isOn: binding(for: p.id, in: \.menuPeople))

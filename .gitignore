@@ -9,6 +9,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 macos/build/
+macos/*.xcodeproj/
 macos/.build/
 ios/build/
 ios/Payload/

@@ -22,6 +22,12 @@ enum AppError: LocalizedError {
 
 @MainActor
 final class AppModel: ObservableObject {
+    #if os(macOS)
+    static let shared = AppModel()
+    @Published var siriPerson: String {
+        didSet { defaults.set(siriPerson, forKey: "siriPerson") }
+    }
+    #endif
     enum Source { case none, server, cloud, cache }
 
     private let defaults = UserDefaults.standard
@@ -78,6 +84,9 @@ final class AppModel: ObservableObject {
     private var busy = false
 
     init() {
+        #if os(macOS)
+        siriPerson = defaults.string(forKey: "siriPerson") ?? ""
+        #endif
         serverURL = defaults.string(forKey: "serverURL") ?? ""
         code = defaults.string(forKey: "cloudCode") ?? ""
         hiddenCalendars = defaults.stringArray(forKey: "hiddenCalendars").map { Set($0) }
@@ -180,6 +189,9 @@ final class AppModel: ObservableObject {
     private var pendingRefresh: Task<Void, Never>?
 
     private func resetConnection() {
+        #if os(macOS)
+        siriPerson = ""
+        #endif
         revision += 1
         readChanges()
         // Явное пустое множество приоритетнее старого localStorage в WebView.
