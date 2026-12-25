@@ -1,10 +1,12 @@
 import SwiftUI
 import AppKit
 import UserNotifications
+import AppIntents
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         QuickHotKey.shared.register()
+        CalendarShortcuts.updateAppShortcutParameters()
         if Notifier.available {
             UNUserNotificationCenter.current().delegate = self
             if UserDefaults.standard.object(forKey: "notify") as? Bool ?? true { Notifier.requestAuthorization() }
@@ -31,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 @main
 struct HomeHubMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
 
     var body: some Scene {
         Window("Домашний календарь", id: "main") {
