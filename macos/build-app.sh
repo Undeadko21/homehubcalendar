@@ -14,7 +14,9 @@ xcodebuild -project HomeHubMac.xcodeproj -scheme HomeHubMac -configuration Relea
   -destination 'generic/platform=macOS' -derivedDataPath "$PWD/build/DerivedData" \
   ARCHS="arm64 x86_64" build
 mv build/DerivedData/Build/Products/Release/HomeHubMac.app "$APP"
-lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/HomeHubMac"
+for arch in arm64 x86_64; do
+  lipo "$APP/Contents/MacOS/HomeHubMac" -verify_arch "$arch"
+done
 test -s "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata"
 ICONSET=build/AppIcon.iconset
 mkdir -p "$ICONSET"
@@ -25,5 +27,6 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # Подпись «на месте» (без аккаунта разработчика): приложение запустится после «Открыть» в контекстном меню.
 codesign --force --deep --sign - "$APP"
+codesign --verify --strict "$APP"
 (cd build && ditto -c -k --keepParent "Домашний календарь.app" HomeHub-Calendar.zip)
 echo "Готово: macos/build/HomeHub-Calendar.zip"
