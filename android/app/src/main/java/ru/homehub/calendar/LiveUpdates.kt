@@ -81,18 +81,66 @@ internal object LiveUpdates {
             .addAction(Notification.Action.Builder(null, "Календарь", open).build())
             .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
         if (Build.VERSION.SDK_INT >= 36) builder.addExtras(Bundle().apply { putBoolean(PROMOTE, true) })
-        try { nm.notify(ID, builder.build()) } catch (_: SecurityException) { return false }
+        // Первые сборки API 36 требуют цветной стиль, новые его исключают.
+        // Выбираем вариант до отправки по проверке самой ОС. Публикуем ровно один таймер.
+        var timer = builder.build()
+        if (Build.VERSION.SDK_INT >= 36 && flag(timer, "hasPromotableCharacteristics") == false) {
+            val alternate = Notification.Builder.recoverBuilder(c, timer.clone()).setColorized(true).build()
+            if (flag(alternate, "hasPromotableCharacteristics") == true) timer = alternate
+        }
+        try { nm.notify(ID, timer) } catch (_: SecurityException) { return false }
         prefs(c).edit().putString("event", event.id).apply()
         return true
     }
 
+    // Публичные методы API 36. Проект собирается с compileSdk 35.
+    private fun flag(target: Any, method: String): Boolean? = runCatching {
+        target.javaClass.getMethod(method).invoke(target) as Boolean
+    }.getOrNull()
+
     fun status(c: Context): String {
-        val n = c.getSystemService(NotificationManager::class.java).activeNotifications
-            .firstOrNull { it.id == ID }?.notification ?: return "Активного таймера нет"
-        // Notification.FLAG_PROMOTED_ONGOING с Android 16. Видимость капсулы решает оболочка.
-        return if (Build.VERSION.SDK_INT >= 36 && (n.flags and 0x00040000) != 0)
-            "Android включил Live Update. Проверьте капсулу в строке состояния."
-        else "Таймер работает как обычное уведомление."
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val channel = nm.getNotificationChannel(CHANNEL)
+        val n = nm.activeNotifications.firstOrNull { it.id == ID }?.notification
+        val modern = Build.VERSION.SDK_INT >= 36
+        val allowed = if (modern) flag(nm, "canPostPromotedNotifications") else null
+        val eligible = if (modern && n != null) flag(n, "hasPromotableCharacteristics") else null
+        return diagnosis(modern, nm.areNotificationsEnabled(), channel?.importance,
+            allowed, eligible, n != null, modern && n != null && (n.flags and 0x00040000) != 0)
+    }
+
+    internal fun diagnosis(modern: Boolean, enabled: Boolean, importance: Int?,
+        allowed: Boolean?, eligible: Boolean?, active: Boolean, promoted: Boolean): String {
+        fun answer(v: Boolean?) = when (v) { true -> "да"; false -> "нет"; null -> "нет данных" }
+        val advice = when {
+            !enabled -> "Разрешите уведомления приложения."
+            importance == NotificationManager.IMPORTANCE_NONE -> "Включите канал «Живые уведомления»."
+            !modern -> "До Android 16 таймер работает как обычное уведомление."
+            promoted -> "Android включил Live Update. Сверните календарь и проверьте область камеры. Вид капсулы зависит от оболочки."
+            importance == NotificationManager.IMPORTANCE_MIN -> "Увеличьте важность канала «Живые уведомления»."
+            allowed == false -> "Проверьте разрешение Live Updates и повторите тест. На некоторых устройствах эта функция недоступна."
+            !active -> "Активного таймера нет. Запустите проверку на две минуты."
+            eligible == false -> "Android не принял формат таймера для Live Update."
+            else -> "Таймер работает как обычное уведомление. Android не включил Live Update."
+        }
+        return buildString {
+            appendLine(advice)
+            appendLine("Уведомления разрешены — ${answer(enabled)}")
+            appendLine("Канал — " + when (importance) {
+                null -> "ещё не создан"
+                NotificationManager.IMPORTANCE_NONE -> "отключён"
+                NotificationManager.IMPORTANCE_MIN -> "минимальная важность"
+                else -> "включён"
+            })
+            append("Таймер виден системе — ${answer(active)}")
+            if (modern) {
+                append("\nLive Updates разрешены — ${answer(allowed)}")
+                if (active) {
+                    append("\nФормат подходит — ${answer(eligible)}")
+                    append("\nСтатус Live Update — ${answer(promoted)}")
+                }
+            }
+        }
     }
 
     fun demo() = LiveEvent(TEST, "Проверка таймера", System.currentTimeMillis() + 120000)
@@ -145,7 +193,10 @@ class LiveActivity : Activity() {
         if (LiveUpdates.start(this, event)) {
             Toast.makeText(this, "Таймер запущен. Проверьте уведомления и капсулу.", Toast.LENGTH_SHORT).show()
             render()
-        } else Toast.makeText(this, "Проверьте время события и разрешение уведомлений", Toast.LENGTH_LONG).show()
+        } else {
+            render()
+            Toast.makeText(this, "Таймер не запущен. Проверьте разрешения и время встречи.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun render() {
@@ -182,6 +233,20 @@ class LiveActivity : Activity() {
             }
         }
         status.postDelayed(refresh, 800)
+        if (Build.VERSION.SDK_INT >= 36) {
+            button("Разрешение Live Updates") {
+                settings("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS")
+            }
+        }
+        if (getSystemService(NotificationManager::class.java).getNotificationChannel(LiveUpdates.CHANNEL) != null) {
+            button("Настройки канала таймера") { settings(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS) }
+        }
+        button("Скопировать результат проверки") {
+            val report = "HomeHub ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE}\n" +
+                LiveUpdates.status(this)
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("HomeHub", report))
+            Toast.makeText(this, "Результат скопирован", Toast.LENGTH_SHORT).show()
+        }
         button("Остановить таймер") { LiveUpdates.stop(this); render() }
         body.addView(Switch(this).apply {
             text = "Скрывать название в уведомлении"
@@ -215,7 +280,21 @@ class LiveActivity : Activity() {
         button("Готово") { finish() }
     }
 
-    private fun settings() {
-        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    private fun settings(action: String = Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+        val intent = Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (action == Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            intent.putExtra(Settings.EXTRA_CHANNEL_ID, LiveUpdates.CHANNEL)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            fallback(action)
+        } catch (_: SecurityException) {
+            fallback(action)
+        }
+    }
+
+    private fun fallback(action: String) {
+        Toast.makeText(this, "Система не открыла отдельную настройку", Toast.LENGTH_LONG).show()
+        if (action != Settings.ACTION_APP_NOTIFICATION_SETTINGS) settings()
     }
 }
