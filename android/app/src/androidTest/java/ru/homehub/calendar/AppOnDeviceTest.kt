@@ -179,11 +179,29 @@ class AppOnDeviceTest {
         assertTrue(LiveUpdates.current(events, t + 3600000, emptySet()).isEmpty())
     }
 
+    @Test fun liveDiagnosisDistinguishesBlockedChannelAndPromotion() {
+        fun message(level: Int, allowed: Boolean, eligible: Boolean, promoted: Boolean) =
+            LiveUpdates.diagnosis(true, true, level, allowed, eligible, true, promoted)
+        assertTrue(message(0, true, true, false).startsWith("Включите канал"))
+        assertTrue(message(1, true, true, false).startsWith("Увеличьте"))
+        assertTrue(message(3, false, true, false).startsWith("Проверьте разрешение"))
+        assertTrue(message(3, true, false, false).startsWith("Android не принял"))
+        assertTrue(message(3, true, true, false).startsWith("Таймер работает"))
+        assertTrue(message(3, true, true, true).startsWith("Android включил"))
+    }
+
     @Test fun demoTimerHasTimeoutAndStop() {
         val e = LiveUpdates.demo()
         assertTrue(LiveUpdates.start(ctx, e))
         try {
             val n = waitForLive()
+            val status = LiveUpdates.status(ctx)
+            assertTrue(status, status.contains("Таймер виден системе — да"))
+            if (android.os.Build.VERSION.SDK_INT >= 36) {
+                assertTrue(status, n.extras.getBoolean(LiveUpdates.PROMOTE))
+                assertTrue(status, status.contains("Формат подходит — да"))
+                assertTrue(status, !status.contains("нет данных"))
+            }
             assertEquals(e.end, n.`when`)
             assertTrue(n.timeoutAfter in 1L..120000L)
             assertTrue(n.actions.any { it.title == "Остановить" })
