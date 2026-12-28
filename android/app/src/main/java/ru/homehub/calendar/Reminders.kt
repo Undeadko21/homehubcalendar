@@ -52,15 +52,18 @@ object Reminders {
             context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val event = if (Prefs(context).notifyEnabled) LivePlan.reminderEvent(context, id) else null
+        val detail = if (event != null && event.warning.isNotEmpty()) event.warning + " · " + text else text
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title)
-            .setContentText(text.lineSequence().firstOrNull().orEmpty())
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentText(detail.lineSequence().firstOrNull().orEmpty())
+            .setStyle(Notification.BigTextStyle().bigText(detail))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setColor(context.getColor(R.color.red))
-        val actions = tripActions(context, id, trip) + extraActions(context, id, route, take)
+        val timer = event?.let { LivePlan.timerAction(context, it) }
+        val actions = listOfNotNull(timer) + tripActions(context, id, trip) + extraActions(context, id, route, take)
         if (Prefs(context).notifyEnabled) {
             actions.take(2).forEach { n.addAction(it) }
             n.addAction(Snooze.action(context, id, title, text, trip, route, take, actions.drop(2)))
