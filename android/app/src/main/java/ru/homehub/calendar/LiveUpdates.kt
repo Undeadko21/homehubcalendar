@@ -12,8 +12,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal data class LiveEvent(val id: String, val title: String, val end: Long)
-
 internal object LiveUpdates {
     const val CHANNEL = "live_events"
     private const val ID = 0x48484c
@@ -22,25 +20,13 @@ internal object LiveUpdates {
     const val PROMOTE = "android.requestPromotedOngoing"
     fun prefs(c: Context) = c.getSharedPreferences("live_" + Prefs(c).cacheScope, Context.MODE_PRIVATE)
 
-    fun current(events: JSONArray, now: Long, excluded: Set<String>): List<LiveEvent> {
-        val visible = visibleEvents(events, JSONArray(excluded).toString())
-        return (0 until visible.length()).mapNotNull { i ->
-            val e = visible.getJSONObject(i)
-            if (!e.optBoolean("tentative_remind", true)) return@mapNotNull null
-            if (e.optBoolean("all_day") || e.optJSONObject("absent") != null || e.optString("id").isBlank()) return@mapNotNull null
-            val start = runCatching { Instant.parse(e.getString("start")).toEpochMilli() }.getOrNull()
-            val end = runCatching { Instant.parse(e.getString("end")).toEpochMilli() }.getOrNull()
-            if (start == null || end == null || now < start || now >= end) null
-            else LiveEvent(e.getString("id"), e.eventLabel(), end)
-        }.sortedBy { it.end }
-    }
+    fun current(events: JSONArray, now: Long, excluded: Set<String>) =
+        LivePlan.events(JSONObject().put("events", events), now, excluded, emptySet())
+            .filter { it.begin <= now }.sortedBy { it.end }
 
     fun active(c: Context, root: JSONObject): List<LiveEvent> {
-        val events = root.optJSONArray("events") ?: return emptyList()
-        val hidden = JSONArray(Prefs(c).hidden ?: "[]")
-        val excluded = prefs(c).getStringSet("excluded", emptySet()).orEmpty() +
-            (0 until hidden.length()).map { hidden.getString(it) }
-        return current(events, System.currentTimeMillis(), excluded)
+        val now = System.currentTimeMillis()
+        return LivePlan.list(c, root, now).filter { it.begin <= now }.sortedBy { it.end }
     }
 
     fun stop(c: Context) {
@@ -49,37 +35,55 @@ internal object LiveUpdates {
     }
 
     // Не возобновляем вручную закрытый таймер. Уведомление живёт до конца события.
-    fun reconcile(c: Context, root: JSONObject) {
-        val key = prefs(c).getString("event", null) ?: return
-        if (key == TEST) return
-        val nm = c.getSystemService(NotificationManager::class.java)
-        val n = nm.activeNotifications.firstOrNull { it.id == ID }?.notification
-        val e = active(c, root).firstOrNull { it.id == key }
-        if (n == null || e == null || n.`when` != e.end ||
-            n.extras.getString(Notification.EXTRA_TITLE) != label(c, e)) stop(c)
+    fun reconcile(c: Context, root: JSONObject): Unit = synchronized(Reminders) {
+        if (Prefs(c).sessionLocked) return LivePlan.clear(c)
+        val saved = prefs(c)
+        if (!saved.contains("event") && LivePlan.selected(c).isEmpty()) return
+        val events = LivePlan.list(c, root)
+        val key = saved.getString("event", null)
+        if (key != null && key != TEST) {
+            val n = c.getSystemService(NotificationManager::class.java).activeNotifications
+                .firstOrNull { it.id == ID }?.notification
+            val e = events.find { it.key == key }
+            if (n == null || e == null || Prefs(c).sessionLocked) stop(c)
+            else if (saved.getString("signature", null) != e.signature ||
+                n.extras.getString(Notification.EXTRA_TITLE) != label(c, e)) {
+                if (!start(c, e)) stop(c)
+            }
+        }
+        LivePlan.reconcile(c, events)
     }
 
     private fun label(c: Context, event: LiveEvent) =
         if (prefs(c).getBoolean("private", true)) "Таймер события" else event.title
 
-    fun start(c: Context, event: LiveEvent): Boolean {
+    fun start(c: Context, event: LiveEvent): Boolean = synchronized(Reminders) {
+        if (Prefs(c).sessionLocked) return false
         val duration = event.end - System.currentTimeMillis()
         if (duration <= 0) return false
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Живые уведомления", NotificationManager.IMPORTANCE_DEFAULT))
         if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(c, ID, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getBroadcast(c, ID, Intent(c, StopLiveReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val key = if (event.id == TEST) TEST else event.key
+        val stop = PendingIntent.getBroadcast(c, ID, Intent(c, StopLiveReceiver::class.java)
+            .setData(android.net.Uri.parse("homehub://stop/${Prefs(c).cacheScope}/$key")), PendingIntent.FLAG_IMMUTABLE)
         val time = Instant.ofEpochMilli(event.end).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
         val builder = Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(label(c, event))
-            .setContentText(if (event.id == TEST) "Проверка Magic Capsule" else "До $time")
+            .setContentText(when {
+                event.id == TEST -> "Проверка Magic Capsule"
+                event.departure -> "Выезд в $time"
+                event.warning.isNotEmpty() -> "До $time · ${event.warning}"
+                else -> "До $time"
+            })
             .setContentIntent(open).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setOngoing(true).setWhen(event.end)
             .setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
             .setTimeoutAfter(duration).setDeleteIntent(stop)
             .addAction(Notification.Action.Builder(null, "Календарь", open).build())
-            .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+        if (event.id != TEST && !event.trip) builder.addAction(JoinActivity.action(c, event))
+        builder.addAction(Notification.Action.Builder(null, "Остановить", stop).build())
         if (Build.VERSION.SDK_INT >= 36) builder.addExtras(Bundle().apply { putBoolean(PROMOTE, true) })
         // Первые сборки API 36 требуют цветной стиль, новые его исключают.
         // Выбираем вариант до отправки по проверке самой ОС. Публикуем ровно один таймер.
@@ -89,7 +93,8 @@ internal object LiveUpdates {
             if (flag(alternate, "hasPromotableCharacteristics") == true) timer = alternate
         }
         try { nm.notify(ID, timer) } catch (_: SecurityException) { return false }
-        prefs(c).edit().putString("event", event.id).apply()
+        if (key in LivePlan.selected(c)) LivePlan.remove(c, key)
+        prefs(c).edit().putString("event", key).putString("signature", event.signature).apply()
         return true
     }
 
@@ -147,7 +152,11 @@ internal object LiveUpdates {
 }
 
 class StopLiveReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = LiveUpdates.stop(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        val uri = intent.data ?: return
+        if (uri.pathSegments.firstOrNull() == Prefs(context).cacheScope &&
+            uri.lastPathSegment == LiveUpdates.prefs(context).getString("event", null)) LiveUpdates.stop(context)
+    }
 }
 
 class LiveActivity : Activity() {
@@ -170,6 +179,7 @@ class LiveActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (connection == Prefs(this).cacheScope) LivePlan.restore(this)
         render()
     }
 
@@ -200,7 +210,10 @@ class LiveActivity : Activity() {
     }
 
     private fun render() {
-        if (connection != Prefs(this).cacheScope) return finish()
+        if (connection != Prefs(this).cacheScope || Prefs(this).sessionLocked) {
+            Toast.makeText(this, "Войдите в календарь", Toast.LENGTH_SHORT).show()
+            return finish()
+        }
         body.removeAllViews()
         text("Живые уведомления", 24f)
         text("Запустите отсчёт до конца встречи или поездки. Одновременно работает один таймер. Показ в капсуле зависит от системы.")
@@ -258,6 +271,31 @@ class LiveActivity : Activity() {
                 status.text = LiveUpdates.status(this@LiveActivity)
             }
         })
+        val now = System.currentTimeMillis()
+        val planned = LivePlan.selected(this)
+        val upcoming = LivePlan.list(this, root, now).filter { it.begin > now &&
+            (it.begin <= now + 86400000L || it.key in planned) }.sortedBy { it.begin }
+        if (upcoming.isNotEmpty()) {
+            text("В ближайшие сутки", 19f)
+            text("Выберите встречу для автозапуска. Новый таймер заменит предыдущий. Для поездки отсчёт до выезда начнётся сразу.")
+            if (!LivePlan.exact(this)) button("Разрешить точные будильники") {
+                runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    android.net.Uri.parse("package:$packageName"))) }.onFailure { settings() }
+            }
+            upcoming.forEach { e ->
+                val time = Instant.ofEpochMilli(e.begin).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+                val action = when {
+                    e.key in planned -> "Отменить автозапуск"
+                    e.departure -> "До выезда"
+                    else -> "К началу"
+                }
+                button("$action · $time · ${e.title}") {
+                    if (e.key in planned) LivePlan.remove(this, e.key) else LivePlan.select(this, e.key)
+                    render()
+                }
+            }
+        }
         text("Календари для таймера", 19f)
         val calendars = root.optJSONArray("calendars") ?: JSONArray()
         if (calendars.length() == 0) text("Обновите сводку календаря для выбора источников.")

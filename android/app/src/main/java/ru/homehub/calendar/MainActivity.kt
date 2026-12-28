@@ -140,9 +140,13 @@ class AppBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun setSessionLocked(locked: Boolean) {
-        synchronized(Outbox) {
-            val prefs = Prefs(activity)
-            if (activity.connectionScope() == prefs.cacheScope) prefs.sessionLocked = locked
+        synchronized(Reminders) {
+            synchronized(Outbox) {
+                val prefs = Prefs(activity)
+                if (activity.connectionScope() != prefs.cacheScope) return
+                prefs.sessionLocked = locked
+            }
+            if (locked) LivePlan.clear(activity)
         }
     }
 

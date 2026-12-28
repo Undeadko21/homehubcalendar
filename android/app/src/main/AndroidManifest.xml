@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Android 11+: без этого приложение не «видит» распознавание речи -->
     <queries>
@@ -25,6 +27,13 @@
         android:supportsRtl="false">
 
         <activity android:name=".OfflineEventsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <receiver android:name=".LiveReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".JoinActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".LiveActivity" android:exported="false" />
         <activity android:name=".SnoozeActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Dialog.Alert" />
         <receiver android:name=".SnoozeReceiver" android:exported="false" />
