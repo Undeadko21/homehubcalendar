@@ -23,7 +23,10 @@ class WidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == Widgets.ACTION_REFRESH) {
+        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED || intent.action == Intent.ACTION_TIME_CHANGED) {
+            // Отрисовать сразу из кэша, даже если сеть недоступна.
+            Widgets.renderAll(context)
+        } else if (intent.action == Widgets.ACTION_REFRESH) {
             Widgets.renderAll(context)
             Widgets.refreshNow(context)
         }

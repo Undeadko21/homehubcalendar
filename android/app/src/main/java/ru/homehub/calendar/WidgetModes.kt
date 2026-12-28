@@ -6,6 +6,7 @@ import android.content.Intent
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.ZoneId
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -30,29 +31,65 @@ internal fun JSONObject.eventLabel() =
     (if (optBoolean("tentative")) "[?] " else "") + optString("title", "Событие")
 
 internal data class WidgetEvent(
-    val raw: JSONObject, val start: OffsetDateTime, val end: OffsetDateTime,
+    val raw: JSONObject, val start: OffsetDateTime, val end: OffsetDateTime, private val zone: ZoneId,
 ) {
     val allDay = raw.optBoolean("all_day")
     val absent = raw.optJSONObject("absent") != null
     val title = raw.eventLabel() + if (absent) " · не идёт" else ""
     fun time() = if (allDay) "Весь день" else start.format(DateTimeFormatter.ofPattern("HH:mm"))
-    fun occurs(day: LocalDate) = start.toLocalDate() <= day && end.toLocalDateTime() > day.atStartOfDay()
+    fun occurs(day: LocalDate) = start.toLocalDate() <= day && end.isAfter(day.atStartOfDay(zone).toOffsetDateTime())
     fun belongs(id: String): Boolean {
         val people = raw.optJSONArray("people") ?: return false
         return (0 until people.length()).any { people.optString(it) == id }
     }
 }
 
-internal fun upcoming(root: JSONObject, hidden: String?, now: OffsetDateTime): List<WidgetEvent> {
+// Для событий с временем сохраняем момент, для целодневных — календарную дату.
+private fun localEvent(event: JSONObject, zone: ZoneId): WidgetEvent? = runCatching {
+    fun parse(key: String) = if (event.optBoolean("all_day"))
+        LocalDate.parse(event.getString(key).take(10)).atStartOfDay(zone).toOffsetDateTime()
+    else OffsetDateTime.parse(event.getString(key)).atZoneSameInstant(zone).toOffsetDateTime()
+    WidgetEvent(event, parse("start"), parse("end"), zone)
+}.getOrNull()
+
+internal fun upcoming(root: JSONObject, hidden: String?, now: OffsetDateTime, zone: ZoneId = now.offset): List<WidgetEvent> {
     val events = root.optJSONArray("events") ?: return emptyList()
-    return visibleEvents(events, hidden).objects().mapNotNull { event ->
-        runCatching {
-            fun parse(key: String) = if (event.optBoolean("all_day"))
-                LocalDate.parse(event.getString(key).take(10)).atStartOfDay().atOffset(now.offset)
-            else OffsetDateTime.parse(event.getString(key))
-            WidgetEvent(event, parse("start"), parse("end"))
-        }.getOrNull()
-    }.filter { it.end.isAfter(now) }.sortedBy { it.start.toInstant() }
+    return visibleEvents(events, hidden).objects().mapNotNull { localEvent(it, zone) }
+        .filter { it.end.isAfter(now) }.sortedBy { it.start.toInstant() }
+}
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+internal fun localAgenda(
+    root: JSONObject, hidden: String?, now: OffsetDateTime, zone: ZoneId, extra: JSONObject? = null,
+): List<WidgetEvent> {
+    // Сервер раскладывает одну встречу по нескольким дням в домашнем поясе.
+    val rows = root.optJSONArray("days").objects().flatMap { day ->
+        visibleEvents(day.getJSONArray("events"), hidden).objects()
+    }
+    val people = root.optJSONObject("people")
+    val missing = extra?.let { upcoming(it, hidden, now, zone) }.orEmpty()
+    val detailed = rows.mapNotNull { localEvent(it, zone) }
+    return (detailed + missing).distinctBy {
+        Triple(it.raw.optString("id", it.title), it.start, it.end)
+    }.filter { it.end.isAfter(now) }.sortedWith(
+        compareByDescending<WidgetEvent> { it.allDay }.thenBy { it.start.toInstant() }
+    ).onEach { event ->
+        val raw = event.raw
+        if (!event.allDay) {
+            raw.put("time", event.start.format(clockFormat) + "–" + event.end.format(clockFormat))
+            raw.put("now", !event.start.isAfter(now))
+        }
+        if (!raw.has("who")) {
+            val ids = raw.optJSONArray("people") ?: JSONArray()
+            val persons = (0 until ids.length()).mapNotNull { people?.optJSONObject(ids.optString(it)) }
+            raw.put("who", persons.joinToString(", ") { it.optString("name") })
+            raw.put("colors", JSONArray(listOfNotNull(raw.optString("color").takeIf { it.startsWith("#") })
+                .ifEmpty { persons.map { it.optString("color") } }))
+            raw.put("issue", raw.opt("escort_issue"))
+            raw.put("note", raw.optJSONObject("absent")?.optString("note", "не идёт").orEmpty())
+        }
+    }
 }
 
 internal val widgetDay = DateTimeFormatter.ofPattern("EEE, d MMM", Locale("ru"))
