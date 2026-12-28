@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 
 import httpx
+import pytest
 
 from app import absences, reminders, weather
 
@@ -19,7 +20,16 @@ def _events(api, day="2026-11-24"):
     return api.get("/api/events", params={"start": f"{day}T00:00:00", "end": f"{day}T23:59:00"}).json()
 
 
-def test_absence_marks_child_event_and_drops_trip(api):
+@pytest.fixture
+def absence_api(api, monkeypatch):
+    # API удаляет отсутствия старше 31 дня. В этих сценариях сегодня день занятия.
+    day = api.core._parse_dt("2026-11-24T00:00:00")
+    monkeypatch.setattr(api.core, "_today_start", lambda: day)
+    return api
+
+
+def test_absence_marks_child_event_and_drops_trip(absence_api):
+    api = absence_api
     swim = _setup(api)
     ev = next(e for e in _events(api) if e["uid"] == swim["uid"])
     assert ev["escort"]["mode"] == "escort" and ev["escort"]["dropoff"]["person"] == "anna"
@@ -134,7 +144,8 @@ def test_search_last_time(api):
     assert api.get("/api/search/last", params={"q": "ст"}).json() == {"items": []}
 
 
-def test_go_for_pickup_and_absent_adult_not_free(api):
+def test_go_for_pickup_and_absent_adult_not_free(absence_api):
+    api = absence_api
     swim = _setup(api)
     api.post("/api/escort", json={"uid": swim["uid"], "occurrence": None, "role": "pickup", "person": "anna"})
     core = api.core
@@ -148,7 +159,8 @@ def test_go_for_pickup_and_absent_adult_not_free(api):
     assert ev["escort_issue"] == "conflict" and "anna" not in ev["escort"]["pickup"]["free"]
 
 
-def test_child_absent_even_with_adult(api):
+def test_child_absent_even_with_adult(absence_api):
+    api = absence_api
     api.put("/api/people/mark", json={"id": "mark", "name": "Марк", "needs_escort": True})
     ev = api.post("/api/event", json={"calendar": "ya/home", "title": "Театр", "start": "2026-11-26T18:00:00",
                                       "end": "2026-11-26T20:00:00", "people": ["mark", "anna"]}).json()
