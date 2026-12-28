@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import org.json.JSONObject
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 class WidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0), intent.getIntExtra("col", -1), intent.getIntExtra("width", 250))
@@ -47,27 +48,43 @@ private class Factory(private val context: Context, private val widgetId: Int, p
         }
         val json = prefs.widgetJson ?: run { rows = emptyList(); return }
         val out = mutableListOf<Row>()
-        val now = OffsetDateTime.now()
+        val zone = ZoneId.systemDefault()
+        val now = OffsetDateTime.now(zone)
         try {
             val root = JSONObject(json)
             // Ближайшие дни рождения — строкой над списком (в колонках — над левой).
             if (col <= 0) root.optJSONArray("birthdays")?.let { b ->
-                for (i in 0 until b.length()) out += Row.Day(b.getJSONObject(i).optString("text"))
-            }
-            val days = root.getJSONArray("days")
-            for (i in 0 until minOf(days.length(), cfg.days)) {
-                if (col >= 0 && i != col) continue   // колонка показывает ровно один день
-                val d = days.getJSONObject(i)
-                val evs = visibleEvents(d.getJSONArray("events"), hidden)
-                val list = (0 until evs.length()).map { evs.getJSONObject(it) }.filter { e ->
-                    // Пока кэш не обновился, прячем уже закончившиеся события.
-                    e.optBoolean("all_day") || runCatching { OffsetDateTime.parse(e.getString("end")).isAfter(now) }.getOrDefault(true)
+                val base = runCatching { OffsetDateTime.parse(root.getString("generated")).toLocalDate() }.getOrNull()
+                for (item in b.objects()) {
+                    val text = item.optString("text")
+                    if (base != null && base != now.toLocalDate() && item.has("days")) {
+                        val date = base.plusDays(item.getLong("days"))
+                        if (!date.isBefore(now.toLocalDate())) out += Row.Day(
+                            text.replaceAfterLast(" — ", date.format(widgetDay) + text.substringAfterLast(" (", "")
+                                .let { if (it.endsWith(")")) " ($it" else "" })
+                        )
+                    } else out += Row.Day(text)
                 }
+            }
+            val today = now.toLocalDate()
+            val days = root.getJSONArray("days")
+            // При сдвиге даты крайний день может отсутствовать в трёхдневном виджете.
+            val last = days.optJSONObject(days.length() - 1)?.optString("date").orEmpty()
+            val homeOffset = runCatching { OffsetDateTime.parse(root.getString("generated")).offset }.getOrNull()
+            val extra = if (now.offset != homeOffset || today.plusDays(cfg.days - 1L).toString() > last) runCatching {
+                Outbox.snapshot(context)?.let { JSONObject(it) }?.takeIf {
+                    it.optJSONObject("widget")?.optString("generated") == root.optString("generated")
+                }
+            }.getOrNull() else null
+            val events = localAgenda(root, hidden, now, zone, extra)
+            for (i in 0 until cfg.days) {
+                if (col >= 0 && i != col) continue
+                val date = today.plusDays(i.toLong())
+                val list = events.filter { it.occurs(date) }
                 if (list.isEmpty()) continue
-                // Заголовок дня как у Apple: «ЗАВТРА», «ВТОРНИК»; сегодняшний не нужен — дата стоит в шапке.
-                val head = d.getString("label").substringBefore(",").trim().uppercase(java.util.Locale("ru"))
-                if (col < 0 && head != "СЕГОДНЯ") out += Row.Day(head)
-                list.forEach { out += Row.Ev(it) }
+                if (col < 0 && i > 0) out += Row.Day(if (i == 1) "ЗАВТРА" else
+                    date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("ru")).uppercase())
+                list.forEach { out += Row.Ev(it.raw) }
             }
         } catch (_: Exception) {
         }
@@ -84,10 +101,11 @@ private class Factory(private val context: Context, private val widgetId: Int, p
             }
         }
         val generated = OffsetDateTime.parse(root.getString("generated"))
-        val now = OffsetDateTime.now(generated.offset)
+        val zone = ZoneId.systemDefault()
+        val now = OffsetDateTime.now(zone)
         val today = now.toLocalDate()
         if (today > generated.toLocalDate().plusDays(7)) return listOf(Row.Day("Обновите календарь"))
-        val events = upcoming(root, prefs.hidden, now)
+        val events = upcoming(root, prefs.hidden, now, zone)
         val people = root.optJSONArray("people").objects()
         if (mode == WidgetMode.NEXT) {
             val next = events.firstOrNull { !it.allDay && !it.absent } ?: events.firstOrNull { !it.absent } ?: return emptyList()

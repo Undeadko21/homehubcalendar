@@ -11,6 +11,45 @@ import java.time.OffsetDateTime
 
 @RunWith(AndroidJUnit4::class)
 class WidgetModesTest {
+    @Test fun localAgendaMovesAcrossMidnightWithoutDuplicates() {
+        val zone = java.time.ZoneId.of("Europe/Moscow")
+        val now = OffsetDateTime.parse("2026-12-22T21:40:00+03:00")
+        val meeting = JSONObject("""{"id":"a","start":"2026-12-22T23:30:00+05:00","end":"2026-12-23T00:30:00+05:00"}""")
+        val day = JSONObject("""{"id":"b","all_day":true,"start":"2026-12-23","end":"2026-12-24"}""")
+        val widget = JSONObject("""{"days":[{"events":[$meeting]},{"events":[$meeting,$day]}]}""")
+        val local = localAgenda(widget, null, now, zone)
+        val today = local.single { it.occurs(now.toLocalDate()) }
+        assertEquals("21:30–22:30", today.raw.getString("time"))
+        assertTrue(today.raw.getBoolean("now"))
+        assertTrue(local.single { it.occurs(now.toLocalDate().plusDays(1)) }.allDay)
+        val east = java.time.ZoneId.of("Asia/Tokyo")
+        val shifted = upcoming(JSONObject("""{"events":[$meeting]}"""), null, now, east).single()
+        assertEquals("03:30", shifted.time())
+        assertEquals(23, shifted.start.dayOfMonth)
+    }
+
+    @Test fun midnightGapDoesNotExtendAllDay() {
+        val zone = java.time.ZoneId.of("America/Santiago")
+        val now = OffsetDateTime.parse("2026-09-05T12:00:00-04:00")
+        val data = JSONObject("""{"events":[{"all_day":true,"start":"2026-09-05","end":"2026-09-06"}]}""")
+        val event = upcoming(data, null, now, zone).single()
+        assertTrue(event.occurs(now.toLocalDate()))
+        assertFalse(event.occurs(now.toLocalDate().plusDays(1)))
+    }
+
+    @Test fun dstAndExclusiveMidnight() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        val now = OffsetDateTime.parse("2026-03-28T12:00:00+01:00")
+        val data = JSONObject("""{"events":[
+            {"id":"a","start":"2026-03-29T01:30:00Z","end":"2026-03-29T22:00:00Z"},
+            {"id":"b","all_day":true,"start":"2026-03-29","end":"2026-03-30"}
+        ]}""")
+        val events = localAgenda(JSONObject(), null, now, zone, data)
+        assertEquals("03:30–00:00", events.last().raw.getString("time"))
+        assertEquals(23L, java.time.Duration.between(events.first().start, events.first().end).toHours())
+        assertFalse(events.any { it.occurs(now.toLocalDate().plusDays(2)) })
+    }
+
     @Test fun modesAreIndependentAndOldWidgetsKeepAgenda() {
         val modes = WidgetModes(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
