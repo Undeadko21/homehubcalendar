@@ -18,6 +18,80 @@ class LivePlanTest {
         .put("start", Instant.ofEpochMilli(start)).put("end", Instant.ofEpochMilli(end))
     private fun snapshot(vararg rows: JSONObject) = JSONObject().put("events", JSONArray(rows.toList()))
 
+    @Test fun calendarRulesApplyToEachVisibleSource() {
+        val event = row("one", 10000, 310000).put("calendars", JSONArray().put("a").put("b"))
+            .put("tentative_calendars", JSONArray().put("a"))
+        fun eligible(hidden: Set<String> = emptySet()) =
+            LivePlan.events(snapshot(event), 0, hidden, emptySet()).singleOrNull()?.autoSources.orEmpty()
+        assertEquals(setOf("b"), eligible())
+        assertTrue(eligible(setOf("b")).isEmpty())
+        event.put("end", Instant.ofEpochMilli(309999))
+        assertTrue(eligible().isEmpty())
+        event.put("end", Instant.ofEpochMilli(310000)).put("tentative", true)
+        assertTrue(eligible().isEmpty())
+        event.put("tentative", false).put("cancelled", true)
+        assertTrue(eligible().isEmpty())
+        event.put("cancelled", false).put("all_day", true)
+        assertTrue(eligible().isEmpty())
+    }
+
+    @Test fun calendarLaunchesOnceWithoutManualSelection() {
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val old = Outbox.snapshot(context)
+        val prefs = LiveUpdates.prefs(context)
+        val now = System.currentTimeMillis()
+        fun meeting(id: String, delta: Long, cal: String = "work") =
+            row(id, now + delta, now + delta + 300000).put("calendars", JSONArray().put(cal))
+        val data = snapshot(meeting("other", 1000, "family"), meeting("first", 4500),
+            meeting("second", 600000), meeting("cancel", 900000))
+        val events = LivePlan.list(context, data)
+        val first = events.single { it.id == "first" }.key
+        val second = events.single { it.id == "second" }.key
+        val cancel = events.single { it.id == "cancel" }.key
+        try {
+            LivePlan.clear(context)
+            Outbox.saveSnapshot(context, data.toString())
+            LiveUpdates.reconcile(context, data)
+            assertTrue(LivePlan.automatic(context).isEmpty())
+            prefs.edit().putBoolean("autoEnabled", true).putStringSet("autoSources", setOf("work")).apply()
+            LivePlan.restore(context)
+            assertEquals(setOf(first, second, cancel), LivePlan.automatic(context))
+            LivePlan.skip(context, cancel)
+            LiveUpdates.reconcile(context, snapshot())
+            LiveUpdates.reconcile(context, data)
+            assertEquals(setOf(first, second), LivePlan.automatic(context))
+            assertTrue(LivePlan.selected(context).isEmpty())
+            if (!LivePlan.exact(context)) {
+                Thread.sleep(4700)
+                LivePlan.restore(context)
+            }
+            for (i in 0..60) {
+                if (prefs.getString("event", null) == first) break
+                Thread.sleep(150)
+            }
+            assertEquals(first, prefs.getString("event", null))
+            assertTrue(prefs.getBoolean("autoActive", false))
+            assertEquals(setOf(second), LivePlan.automatic(context))
+            LiveUpdates.stop(context)
+            LiveUpdates.reconcile(context, data)
+            assertFalse(prefs.contains("event"))
+            // Ручное открытие и остановка до запоздавшего сигнала не возвращают таймер.
+            prefs.edit().putStringSet("autoQueue", setOf(first, second)).apply()
+            assertTrue(LiveUpdates.start(context, events.single { it.key == first }))
+            LiveUpdates.stop(context)
+            LiveUpdates.reconcile(context, data)
+            assertFalse(prefs.contains("event"))
+            prefs.edit().putBoolean("autoEnabled", false).apply()
+            LivePlan.restore(context)
+            assertTrue(LivePlan.automatic(context).isEmpty())
+        } finally {
+            LivePlan.clear(context)
+            if (old != null) Outbox.saveSnapshot(context, old) else context.deleteFile("snapshot.json")
+        }
+    }
+
     @Test fun meetingLinks() {
         fun link(url: String) = JoinActivity.meeting(JSONObject().put("description", "Ссылка $url"))
         assertEquals("Teams", link("https://teams.microsoft.com/l/meetup-join/test")?.first)

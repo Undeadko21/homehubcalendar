@@ -419,7 +419,12 @@ class EventService:
             m["people"] = visible or [UNASSIGNED]
             m["people_override"] = override is not None
             m.pop("_outlook", None)
-            outlook.combine(m, m.pop("_copies"))
+            copies = m.pop("_copies")
+            # Статус источника сохраняется даже в режиме «Показывать все».
+            tentative = [key for key, (_, pref, _) in zip(m["calendars"], copies) if pref]
+            if tentative:
+                m["tentative_calendars"] = list(dict.fromkeys(tentative))
+            outlook.combine(m, copies)
 
             # Событие приватно, только если оно приватно во всех копиях.
             private = all(m.pop("_priv"))
