@@ -14,6 +14,7 @@ internal data class LiveEvent(
     val id: String, val title: String, val end: Long,
     val begin: Long = 0, val people: Set<String> = emptySet(),
     val departure: Boolean = false, val warning: String = "", val trip: Boolean = false,
+    val autoSources: Set<String> = emptySet(),
 ) {
     // Один экземпляр повтора. Перенос не даёт разрешения на новый запуск.
     val key = UUID.nameUUIDFromBytes("$id/$begin/$departure".toByteArray()).toString()
@@ -32,8 +33,14 @@ internal object LivePlan {
                 e.optJSONObject("absent") != null || !e.optBoolean("tentative_remind", true) ||
                 e.optString("id").isBlank()) return@mapNotNull null
             val ids = e.optJSONArray("people") ?: JSONArray()
+            val sources = e.optJSONArray("calendars") ?: JSONArray()
+            val tentative = e.optJSONArray("tentative_calendars") ?: JSONArray()
+            val blocked = excluded + (0 until tentative.length()).map { tentative.optString(it) }
+            val eligible = if (e.optBoolean("tentative") || e.optJSONObject("duty") != null ||
+                end - start < 300000L) emptySet() else (0 until sources.length())
+                .map { sources.optString(it) }.filter { it.isNotBlank() && it !in blocked }.toSet()
             LiveEvent(e.getString("id"), e.eventLabel(), end, start,
-                (0 until ids.length()).map { ids.getString(it) }.toSet(), trip = e.optJSONObject("duty") != null)
+                (0 until ids.length()).map { ids.getString(it) }.toSet(), trip = e.optJSONObject("duty") != null, autoSources = eligible)
         }.sortedBy { it.begin }
         // По одному ближайшему событию на участника, включая встречи с одинаковым началом.
         val nextByPerson = mutableMapOf<String, LiveEvent>()
@@ -119,9 +126,8 @@ internal object LivePlan {
     fun exact(c: Context) = Build.VERSION.SDK_INT < 31 ||
         c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
-    private fun arm(c: Context, e: LiveEvent) {
+    private fun arm(c: Context, e: LiveEvent, pi: PendingIntent = action(c, e.key, "begin")) {
         val alarm = c.getSystemService(AlarmManager::class.java)
-        val pi = action(c, e.key, "begin")
         if (exact(c)) try {
             alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, e.begin, pi)
             return
@@ -150,13 +156,62 @@ internal object LivePlan {
         Toast.makeText(c, message, Toast.LENGTH_SHORT).show()
     }
 
+    // Для календарей достаточно одного будильника на ближайшее начало.
+    private fun autoAlarm(c: Context) = action(c, "next", "auto")
+
+    fun automatic(c: Context) = LiveUpdates.prefs(c).getStringSet("autoQueue", emptySet()).orEmpty().toSet()
+
+    fun enabled(c: Context) = LiveUpdates.prefs(c).getBoolean("autoEnabled", false)
+
+    fun eligible(c: Context, event: LiveEvent): Boolean {
+        val prefs = LiveUpdates.prefs(c)
+        return enabled(c) && event.autoSources.any { it in prefs.getStringSet("autoSources", emptySet()).orEmpty() }
+    }
+
+    fun skip(c: Context, key: String) = synchronized(Reminders) {
+        remove(c, key)
+        val prefs = LiveUpdates.prefs(c)
+        val skipped = prefs.getStringSet("autoSkip", emptySet()).orEmpty()
+        val until = lookup(c, key)?.end ?: System.currentTimeMillis() + 86400000L
+        prefs.edit().putStringSet("autoSkip", skipped + "$key:$until").apply()
+        restore(c)
+    }
+
+    private fun updateAuto(c: Context, events: List<LiveEvent>, now: Long): List<LiveEvent> {
+        val prefs = LiveUpdates.prefs(c)
+        val prior = automatic(c)
+        if (!enabled(c) && prior.isEmpty()) return emptyList()
+        // Разовый отказ переживает временное скрытие календаря и неполный снимок.
+        val entries = prefs.getStringSet("autoSkip", emptySet()).orEmpty().filterTo(mutableSetOf()) {
+            (it.substringAfterLast(':').toLongOrNull() ?: 0L) > now
+        }
+        val skipped = entries.mapTo(mutableSetOf()) { it.substringBefore(':') }
+        val chosen = prefs.getStringSet("autoSources", emptySet()).orEmpty()
+        val matches = if (!enabled(c)) emptyList() else events.filter { event ->
+            event.key !in skipped && event.autoSources.any { it in chosen }
+        }
+        // Только ранее запланированные начала. Синхронизация не возвращает закрытый таймер.
+        val due = matches.filter { it.key in prior && it.begin <= now && now < it.end }
+        val future = matches.filter { it.begin > now }
+        val next = future.minByOrNull { it.begin }
+        prefs.edit().putStringSet("autoSkip", entries)
+            .putStringSet("autoQueue", future.mapTo(mutableSetOf()) { it.key }).apply()
+        if (next != null) arm(c, next, autoAlarm(c))
+        else c.getSystemService(AlarmManager::class.java).cancel(autoAlarm(c))
+        return due
+    }
+
     fun clear(c: Context) = synchronized(Reminders) {
+        c.getSystemService(AlarmManager::class.java).cancel(autoAlarm(c))
+        LiveUpdates.prefs(c).edit().remove("autoQueue").remove("autoSkip")
+            .remove("autoEnabled").remove("autoSources").apply()
         selected(c).forEach { remove(c, it) }
         LiveUpdates.stop(c)
     }
 
     fun restore(c: Context): Unit = synchronized(Reminders) {
-        if (selected(c).isEmpty()) return
+        if (selected(c).isEmpty() && !enabled(c) && automatic(c).isEmpty() &&
+            !LiveUpdates.prefs(c).getBoolean("autoActive", false)) return
         val root = Outbox.snapshot(c) ?: return
         LiveUpdates.reconcile(c, JSONObject(root))
     }
@@ -171,9 +226,10 @@ internal object LivePlan {
                 if (e != null) due.add(e)
             } else arm(c, e)
         }
-        due.maxWithOrNull(compareBy<LiveEvent> { it.begin }.thenBy { it.key })?.let {
-            if (!Prefs(c).sessionLocked) LiveUpdates.start(c, it)
-        }
+        val auto = updateAuto(c, events, now)
+        val order = compareBy<LiveEvent> { it.begin }.thenBy { it.key }
+        val timer = due.maxWithOrNull(order) ?: auto.maxWithOrNull(order) ?: return
+        if (!Prefs(c).sessionLocked) LiveUpdates.start(c, timer, automatic = due.isEmpty())
     }
 }
 
@@ -187,7 +243,8 @@ class LiveReceiver : BroadcastReceiver() {
         val uri = intent.data ?: return
         val key = uri.lastPathSegment ?: return
         if (uri.pathSegments.firstOrNull() != Prefs(context).cacheScope) return
-        if (uri.host == "select") LivePlan.select(context, key)
+        if (uri.host == "auto") LivePlan.restore(context)
+        else if (uri.host == "select") LivePlan.select(context, key)
         else if (uri.host == "begin" && key in LivePlan.selected(context)) {
             LivePlan.restore(context)
         }

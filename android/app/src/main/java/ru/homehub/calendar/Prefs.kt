@@ -33,7 +33,8 @@ class Prefs(context: Context) {
         }
         if (old != cacheScope) {
             context.getSharedPreferences("live_" + old, Context.MODE_PRIVATE).edit()
-                .remove("planned").remove("event").apply()
+                .remove("planned").remove("event").remove("autoActive").remove("autoEnabled")
+                .remove("autoQueue").remove("autoSkip").remove("autoSources").apply()
             Reminders.cancelAll(context)
             context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
             shownReminders = emptySet()

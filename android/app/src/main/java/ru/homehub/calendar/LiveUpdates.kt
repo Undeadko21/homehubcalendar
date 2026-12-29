@@ -31,24 +31,26 @@ internal object LiveUpdates {
 
     fun stop(c: Context) {
         c.getSystemService(NotificationManager::class.java).cancel(ID)
-        prefs(c).edit().remove("event").apply()
+        prefs(c).edit().remove("event").remove("autoActive").apply()
     }
 
     // Не возобновляем вручную закрытый таймер. Уведомление живёт до конца события.
     fun reconcile(c: Context, root: JSONObject): Unit = synchronized(Reminders) {
         if (Prefs(c).sessionLocked) return LivePlan.clear(c)
         val saved = prefs(c)
-        if (!saved.contains("event") && LivePlan.selected(c).isEmpty()) return
+        if (!saved.contains("event") && LivePlan.selected(c).isEmpty() &&
+            !LivePlan.enabled(c) && LivePlan.automatic(c).isEmpty()) return
         val events = LivePlan.list(c, root)
         val key = saved.getString("event", null)
         if (key != null && key != TEST) {
             val n = c.getSystemService(NotificationManager::class.java).activeNotifications
                 .firstOrNull { it.id == ID }?.notification
             val e = events.find { it.key == key }
-            if (n == null || e == null || Prefs(c).sessionLocked) stop(c)
+            val automatic = saved.getBoolean("autoActive", false)
+            if (n == null || e == null || (automatic && !LivePlan.eligible(c, e))) stop(c)
             else if (saved.getString("signature", null) != e.signature ||
                 n.extras.getString(Notification.EXTRA_TITLE) != label(c, e)) {
-                if (!start(c, e)) stop(c)
+                if (!start(c, e, automatic)) stop(c)
             }
         }
         LivePlan.reconcile(c, events)
@@ -57,7 +59,7 @@ internal object LiveUpdates {
     private fun label(c: Context, event: LiveEvent) =
         if (prefs(c).getBoolean("private", true)) "Таймер события" else event.title
 
-    fun start(c: Context, event: LiveEvent): Boolean = synchronized(Reminders) {
+    fun start(c: Context, event: LiveEvent, automatic: Boolean = false): Boolean = synchronized(Reminders) {
         if (Prefs(c).sessionLocked) return false
         val duration = event.end - System.currentTimeMillis()
         if (duration <= 0) return false
@@ -94,7 +96,11 @@ internal object LiveUpdates {
         }
         try { nm.notify(ID, timer) } catch (_: SecurityException) { return false }
         if (key in LivePlan.selected(c)) LivePlan.remove(c, key)
-        prefs(c).edit().putString("event", key).putString("signature", event.signature).apply()
+        val queued = LivePlan.automatic(c)
+        prefs(c).edit().putBoolean("autoActive", automatic).putString("event", key)
+            .putString("signature", event.signature).apply {
+                if (key in queued) putStringSet("autoQueue", queued - key)
+            }.apply()
         return true
     }
 
@@ -209,6 +215,69 @@ class LiveActivity : Activity() {
         }
     }
 
+    private fun configureAuto(root: JSONObject) {
+        val hidden = JSONArray(Prefs(this).hidden ?: "[]")
+        val disabled = excluded + (0 until hidden.length()).map { hidden.getString(it) }
+        val calendars = root.optJSONArray("calendars").objects().filter {
+            it.optString("key").isNotBlank() && it.optString("key") !in disabled
+        }
+        val chosen = saved.getStringSet("autoSources", emptySet()).orEmpty().toMutableSet()
+        val names = calendars.map { it.optString("name", "Календарь") }.toTypedArray()
+        val selected = BooleanArray(names.size) { calendars[it].getString("key") in chosen }
+        val dialog = AlertDialog.Builder(this).setTitle("Календари для автозапуска")
+        if (names.isEmpty()) dialog.setMessage("Нет доступных календарей. Проверьте фильтры и обновите расписание.")
+        else dialog.setMultiChoiceItems(names, selected) { _, i, checked ->
+            val key = calendars[i].getString("key")
+            if (checked) chosen.add(key) else chosen.remove(key)
+        }
+        dialog.setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                if (connection != Prefs(this).cacheScope || Prefs(this).sessionLocked) return@setPositiveButton finish()
+                val keys = chosen.intersect(calendars.map { it.getString("key") }.toSet())
+                synchronized(Reminders) {
+                    saved.edit().putStringSet("autoSources", keys).putBoolean("autoEnabled", keys.isNotEmpty()).apply()
+                    LivePlan.restore(this)
+                }
+                render()
+            }.show()
+    }
+
+    private fun autoSection(root: JSONObject) {
+        val enabled = LivePlan.enabled(this)
+        text("Автозапуск Magic Capsule", 19f)
+        text("Выберите календари один раз. Встречи от 5 минут будут запускать таймер в момент начала. Предварительные отметки, поездки и события на весь день пропускаются.")
+        val sources = saved.getStringSet("autoSources", emptySet()).orEmpty()
+        if (sources.isNotEmpty()) body.addView(Switch(this).apply {
+            text = "Автозапуск по календарям"
+            isChecked = enabled
+            minHeight = dp(48)
+            setOnCheckedChangeListener { _, checked ->
+                synchronized(Reminders) {
+                    if (connection != Prefs(this@LiveActivity).cacheScope || Prefs(this@LiveActivity).sessionLocked)
+                        return@setOnCheckedChangeListener finish()
+                    saved.edit().putBoolean("autoEnabled", checked).apply()
+                    LivePlan.restore(this@LiveActivity)
+                }
+                body.post { render() }
+            }
+        })
+        button(if (sources.isEmpty()) "Выбрать календари" else "Изменить выбор (" + sources.size + ")") {
+            configureAuto(root)
+        }
+        if (enabled) {
+            val names = root.optJSONArray("calendars").objects().filter { it.optString("key") in sources }
+                .map { it.optString("name") }
+            if (names.isNotEmpty()) text(names.joinToString(" · "))
+            val queue = LivePlan.automatic(this)
+            val next = LivePlan.list(this, root).filter { it.key in queue }.minByOrNull { it.begin }
+            val whenNext = next?.let { Instant.ofEpochMilli(it.begin).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("dd.MM HH:mm")) }
+            text(if (whenNext == null) "В сохранённом расписании нет подходящих встреч."
+                else "Следующий запуск · $whenNext")
+            if (!LivePlan.exact(this)) text("Без точных будильников Android может задержать старт.")
+        }
+    }
+
     private fun render() {
         if (connection != Prefs(this).cacheScope || Prefs(this).sessionLocked) {
             Toast.makeText(this, "Войдите в календарь", Toast.LENGTH_SHORT).show()
@@ -226,6 +295,7 @@ class LiveActivity : Activity() {
             }
         }
         val root = Outbox.snapshot(this)?.let { JSONObject(it) } ?: JSONObject()
+        autoSection(root)
         val events = LiveUpdates.active(this, root)
         text("Сейчас", 19f)
         if (events.isEmpty()) text("Нет текущих событий в выбранных календарях.")
@@ -256,7 +326,10 @@ class LiveActivity : Activity() {
         }
         button("Скопировать результат проверки") {
             val report = "HomeHub ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE}\n" +
-                LiveUpdates.status(this)
+                LiveUpdates.status(this) + "\nАвтозапуск — " +
+                (if (LivePlan.enabled(this)) "вкл" else "выкл") +
+                " · в расписании " + LivePlan.automatic(this).size +
+                " · точные будильники " + (if (LivePlan.exact(this)) "да" else "нет")
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("HomeHub", report))
             Toast.makeText(this, "Результат скопирован", Toast.LENGTH_SHORT).show()
         }
@@ -272,7 +345,7 @@ class LiveActivity : Activity() {
             }
         })
         val now = System.currentTimeMillis()
-        val planned = LivePlan.selected(this)
+        val planned = LivePlan.selected(this) + LivePlan.automatic(this)
         val upcoming = LivePlan.list(this, root, now).filter { it.begin > now &&
             (it.begin <= now + 86400000L || it.key in planned) }.sortedBy { it.begin }
         if (upcoming.isNotEmpty()) {
@@ -291,7 +364,7 @@ class LiveActivity : Activity() {
                     else -> "К началу"
                 }
                 button("$action · $time · ${e.title}") {
-                    if (e.key in planned) LivePlan.remove(this, e.key) else LivePlan.select(this, e.key)
+                    if (e.key in planned) LivePlan.skip(this, e.key) else LivePlan.select(this, e.key)
                     render()
                 }
             }
@@ -309,7 +382,7 @@ class LiveActivity : Activity() {
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) excluded.remove(key) else excluded.add(key)
                     saved.edit().putStringSet("excluded", excluded.toSet()).apply()
-                    LiveUpdates.reconcile(this@LiveActivity, root)
+                    Outbox.snapshot(this@LiveActivity)?.let { LiveUpdates.reconcile(this@LiveActivity, JSONObject(it)) }
                     body.post { render() }
                 }
             })

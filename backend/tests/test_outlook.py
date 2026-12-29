@@ -125,3 +125,12 @@ def test_portable_preferences(api):
     data["kv"][key] = {"mode": "bad"}
     portable.import_(api.core.db, data)
     assert config(api)[KEY]["mode"] == "highlight"
+
+
+def test_tentative_sources_in_snapshot_even_without_highlight(api):
+    add(api)
+    settings(api, "all")
+    add(api, key="ics2/feed", status="BUSY")
+    row, = items(api)
+    assert not row["tentative"]
+    assert snapshot._compact(row, set())["tentative_calendars"] == [KEY]
