@@ -15,7 +15,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Проверка расписания Live Activities
         run: |
           swiftc macos/Sources/HomeHubCore/*.swift ios/Sources/LivePlan.swift ios/Tests/LivePlanTests.swift -o "$RUNNER_TEMP/live-plan"
@@ -54,7 +54,7 @@ jobs:
                   if actual != expected:
                       raise SystemExit(f'{name}: {actual!r}, ожидалось {expected!r}')
           PYTHON
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: HomeHub-Calendar-ios
           path: ios/HomeHub-Calendar.ipa
@@ -66,8 +66,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: HomeHub-Calendar-ios
           path: ios/release
